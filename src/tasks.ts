@@ -127,14 +127,14 @@ export function placeAt<T extends Row>(column: T[], moved: T, index: number, sta
 
 // The "Zadania" tab
 
-/** `architect` is an assignee's name or empty for everybody; `unassigned` keeps only tasks without one. `status` as in `filterProjects`. */
+/** `architect` is an assignee's name or empty for everybody; `unassigned` keeps only tasks without one (in "Do weryfikacji": without an assignee and a reviewer). `status` as in `filterProjects`. */
 /** `withProject` is '' (all), 'z' (with a project) or 'bez' (without). */
 export type TaskFilter = { architect: string; unassigned: boolean; status: string; withProject: string }
 
 /** The task's project id, or '' without one or when no project file has that id. */
 export const taskProjectId = (task: Task, projectIds: Set<string>) => (task.projectId && projectIds.has(task.projectId) ? task.projectId : '')
 
-/** Tasks narrowed by having a project, by the status of their project (tasks without one pass), and by person: the reviewer in "Do weryfikacji", the assignee elsewhere. */
+/** Tasks narrowed by having a project, by the status of their project (tasks without one pass), and by person: the assignee or the reviewer in "Do weryfikacji", the assignee elsewhere. */
 export function filterTaskRows<T extends Row>(rows: T[], projects: { project: Project }[], f: TaskFilter): T[] {
   const ids = new Set(projects.map((l) => l.project.id))
   const shown = new Set(filterProjects(projects, { architect: '', status: f.status, q: '' }).map((l) => l.project.id))
@@ -142,9 +142,9 @@ export function filterTaskRows<T extends Row>(rows: T[], projects: { project: Pr
     const id = taskProjectId(task, ids)
     if (f.withProject === 'z' ? !id : f.withProject === 'bez' ? !!id : false) return false
     if (id && !shown.has(id)) return false
-    const who = task.status === 'review' ? task.reviewer : task.assignee
-    if (f.unassigned) return !who
-    return !f.architect || who === f.architect
+    const people = task.status === 'review' ? [task.assignee, task.reviewer] : [task.assignee]
+    if (f.unassigned) return !people.some(Boolean)
+    return !f.architect || people.includes(f.architect)
   })
 }
 

@@ -267,21 +267,42 @@ test('tasks: One architect', () => {
 
 test('tasks: Unassigned', () => {
   assert.deepEqual(titles(filterTaskRows(assigned, [lipowa], { ...ALL, unassigned: true })), ['Nikt'])
-  // "Do weryfikacji" goes by reviewer
-  const review = [row('Bez weryfikatora', { status: 'review', assignee: 'Anna Nowak' }), row('Z weryfikatorem', { status: 'review', reviewer: 'Jan Kowalski' })]
-  assert.deepEqual(titles(filterTaskRows(review, [lipowa], { ...ALL, unassigned: true })), ['Bez weryfikatora'])
+  // "Do weryfikacji": nobody at all, neither assignee nor reviewer
+  const review = [
+    row('Z wykonawcą', { status: 'review', assignee: 'Anna Nowak' }),
+    row('Z weryfikatorem', { status: 'review', reviewer: 'Jan Kowalski' }),
+    row('Nikt', { status: 'review' }),
+  ]
+  assert.deepEqual(titles(filterTaskRows(review, [lipowa], { ...ALL, unassigned: true })), ['Nikt'])
 })
 
-test('tasks: Tasks to check', () => {
-  const rows = [row('Rzut dachu', { status: 'review', assignee: 'Anna Nowak', reviewer: 'Jan Kowalski' })]
+test('tasks: Unassigned in review with a reviewer', () => {
+  const rows = [row('Rzut dachu', { status: 'review', reviewer: 'Jan Kowalski' })]
+  assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, unassigned: true })), [])
   assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, architect: 'Jan Kowalski' })), ['Rzut dachu'])
-  assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, architect: 'Anna Nowak' })), [])
+})
+
+const toCheck = [row('Rzut dachu', { status: 'review', assignee: 'Anna Nowak', reviewer: 'Jan Kowalski' })]
+
+test('tasks: Tasks to check', () => {
+  assert.deepEqual(titles(filterTaskRows(toCheck, [lipowa], { ...ALL, architect: 'Jan Kowalski' })), ['Rzut dachu'])
+})
+
+test('tasks: Tasks waiting for a check', () => {
+  assert.deepEqual(titles(filterTaskRows(toCheck, [lipowa], { ...ALL, architect: 'Anna Nowak' })), ['Rzut dachu'])
+  assert.deepEqual(titles(filterTaskRows(toCheck, [lipowa], { ...ALL, architect: 'Piotr Zieliński' })), [])
 })
 
 test('tasks: Reviewer outside review', () => {
   const rows = [row('Rysunki elewacji', { status: 'doing', assignee: 'Anna Nowak', reviewer: 'Jan Kowalski' })]
   assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, architect: 'Jan Kowalski' })), [])
   assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, architect: 'Anna Nowak' })), ['Rysunki elewacji'])
+})
+
+test('tasks: Back from review', () => {
+  const rows = [row('Rzut dachu', { status: 'done', assignee: 'Anna Nowak', reviewer: 'Jan Kowalski' })]
+  assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, architect: 'Jan Kowalski' })), [])
+  assert.deepEqual(titles(filterTaskRows(rows, [lipowa], { ...ALL, architect: 'Anna Nowak' })), ['Rzut dachu'])
 })
 
 test('tasks: All architects', () => {

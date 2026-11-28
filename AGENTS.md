@@ -24,7 +24,7 @@ replaces an Excel sheet. Used by the studio owner and a few employees. Polish UI
   "Do weryfikacji", "Wykonane"), cards dragged between and within columns. Each task change is written at
   once to its own file, apart from the project form's "Zapisz" / "Anuluj". The "Zadania"
   tab shows all tasks in the same columns, filtered by assignee (or "nieprzypisane";
-  "Do weryfikacji" goes by reviewer instead), project status and having a project, ordered by due date ("Do zrobienia" switches to
+  "Do weryfikacji" goes by assignee or reviewer), project status and having a project, ordered by due date ("Do zrobienia" switches to
   groups by day, the choice remembered per browser), with a "wykonane" checkbox,
   done tasks grouped by week (this and last week open, older weeks folded) and the
   week's tenement on the right. It also adds tasks; a task may have no project (then it
