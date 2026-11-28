@@ -345,7 +345,7 @@ The system SHALL show a header tab "Zadania" listing all tasks, of every project
 
 ### Requirement: Tasks tab filters
 
-The system SHALL filter the tab by "Architekt", "Status projektu" and "Projekt", side by side, all kept in the URL so the view survives a refresh and can be bookmarked. "Architekt" offers "wszyscy architekci", the architects from `kalka.json` followed by assignees and reviewers no longer listed, and "nieprzypisane" last; it narrows "Do weryfikacji" by the task's reviewer and the other columns by the task's assignee. "Status projektu" has the choices and default of the calendar's status filter and narrows the tasks that have a project by that project's status. "Projekt" offers "wszystkie zadania", "z projektem" and "bez projektu"; "Status projektu" is disabled while "bez projektu" is chosen.
+The system SHALL filter the tab by "Architekt", "Status projektu" and "Projekt", side by side, all kept in the URL so the view survives a refresh and can be bookmarked. "Architekt" offers "wszyscy architekci", the architects from `kalka.json` followed by assignees and reviewers no longer listed, and "nieprzypisane" last; it narrows "Do weryfikacji" to tasks whose assignee or reviewer is the picked architect and the other columns by the task's assignee. "nieprzypisane" keeps, in "Do weryfikacji", the tasks with neither an assignee nor a reviewer and, in the other columns, the tasks without an assignee. "Status projektu" has the choices and default of the calendar's status filter and narrows the tasks that have a project by that project's status. "Projekt" offers "wszystkie zadania", "z projektem" and "bez projektu"; "Status projektu" is disabled while "bez projektu" is chosen.
 
 #### Scenario: One architect
 
@@ -357,18 +357,36 @@ The system SHALL filter the tab by "Architekt", "Status projektu" and "Projekt",
 
 - **WHEN** "Rzut dachu" in "Do weryfikacji" is assigned to "Anna Nowak" and reviewed by "Jan Kowalski", and the user picks "Jan Kowalski"
 - **THEN** "Rzut dachu" is shown in "Do weryfikacji"
-- **AND** with "Anna Nowak" picked it is not shown
+
+#### Scenario: Tasks waiting for a check
+
+- **WHEN** "Rzut dachu" in "Do weryfikacji" is assigned to "Anna Nowak" and reviewed by "Jan Kowalski", and the user picks "Anna Nowak"
+- **THEN** "Rzut dachu" is shown in "Do weryfikacji"
+- **AND** with "Piotr Zieliński", who is neither assignee nor reviewer, picked it is not shown
 
 #### Scenario: Reviewer outside review
 
 - **WHEN** "Rysunki elewacji" in "W trakcie" is assigned to "Anna Nowak" with "Jan Kowalski" as reviewer, and the user picks "Jan Kowalski"
 - **THEN** "Rysunki elewacji" is not shown
+- **AND** with "Anna Nowak" picked it is shown
+
+#### Scenario: Back from review
+
+- **WHEN** "Rzut dachu" in "Wykonane" is assigned to "Anna Nowak" and was reviewed by "Jan Kowalski", and the user picks "Jan Kowalski"
+- **THEN** "Rzut dachu" is not shown
+- **AND** with "Anna Nowak" picked it is shown
 
 #### Scenario: Unassigned
 
 - **WHEN** the user picks "nieprzypisane"
 - **THEN** "Do zrobienia", "W trakcie" and "Wykonane" show only tasks without an assignee
-- **AND** "Do weryfikacji" shows only tasks without a reviewer
+- **AND** "Do weryfikacji" shows only tasks without an assignee and without a reviewer
+
+#### Scenario: Unassigned in review with a reviewer
+
+- **WHEN** "Rzut dachu" in "Do weryfikacji" has no assignee and is reviewed by "Jan Kowalski", and the user picks "nieprzypisane"
+- **THEN** "Rzut dachu" is not shown
+- **AND** with "Jan Kowalski" picked it is shown
 
 #### Scenario: All architects
 
