@@ -31,5 +31,5 @@
 ## 6. Verify
 
 - [x] 6.1 `pnpm test`, `pnpm build`, `pnpm build:api`, `openspec validate --all --strict` green
-- [ ] 6.2 Verify in the running dev environment: `pnpm dev` with `?demo` (folder version unchanged); `wrangler dev` with a local D1 seeded from demo (server version: edit, delete, conflict from a second tab)
+- [x] 6.2 Verify in the running dev environment: `pnpm dev` with `?demo` (folder version unchanged); `wrangler dev` with a local D1 seeded from demo (server version: edit, delete, conflict from a second tab)
 - [x] 6.3 The engineer signs in to `acc` with an e-mail code and sees the demo data
