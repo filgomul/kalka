@@ -12,8 +12,11 @@ replaces an Excel sheet. Used by the studio owner and a few employees. Polish UI
   through the File System Access API: no server, no accounts, whoever has the folder has
   the data. The **server version** (`apiStore`, built with `pnpm build:api`, `--mode api`)
   is a Cloudflare Worker with a D1 database in the EU behind Worker-level Cloudflare Access
-  (e-mail codes, allow-list kept in Cloudflare); the Worker keeps each record's JSON in one
-  `files` table under the same paths, soft-deletes, and refuses a stale save atomically.
+  (e-mail codes, allow-list kept in Cloudflare); the Worker keeps the records in relational
+  tables (`migrations/`: architects, projects, milestones, tasks, meetings, leaves, every link
+  a foreign key, architects by stable id) behind the same file-style paths and JSON, mapping
+  architect names to ids and back; it refuses a record the app could not read back,
+  soft-deletes, and refuses a stale save atomically. `kalka.json` is read-only there.
   Both use one record per project in `projekty/`, per task in `zadania/`, per leave in
   `urlopy/`, per meeting in `spotkania/`, settings in `kalka.json`. Reading the
   remembered folder (at startup or after "Otwórz folder Kalka") gives up after 5 s
@@ -118,8 +121,10 @@ Each area has a living spec in `openspec/specs/<area>/spec.md` once a change has
 
 - TypeScript, Vite, Preact. App code in `src/`. No other
   runtime dependency without a stated reason; no router, date, calendar or CSS libraries.
-- Server version: Cloudflare Worker (`worker/`), D1 (`migrations/`), Access, all on free
-  plans; `wrangler` is a dev dependency (deploy, D1, local server). Infrastructure is
+- Server version: Cloudflare Worker (`worker/`, one folder per feature: `projects/`,
+  `tasks/`, `meetings/`, `leaves/`, `architects/`, each with its routes, validation, table
+  mapping and tests; shared `auth.ts`, `http.ts`, `record.ts`, `sqlite-d1.ts`), D1
+  (`migrations/`), Access, all on free plans; `wrangler` is a dev dependency (deploy, D1, local server). Infrastructure is
   Terraform in `infra/` (D1, Access app and policy, login method; state in an EU R2
   bucket), run by CI, not an npm package; see `infra/README.md`. The allow-list e-mails and
   account ids never go in the repo.
@@ -158,7 +163,7 @@ The OpenSpec CLI and its `/opsx:*` commands are optional; setup is in `CLAUDE.md
    in the dev server, `http://localhost:5173/?demo` needs no data folder. The server
    version runs locally with `pnpm build:api`, then `wrangler dev` (local D1:
    `wrangler d1 migrations apply DB --local`; seed with
-   `node scripts/seed.ts --demo --replace --out <tmp>` and
+   `node scripts/seed.ts --demo --out <tmp>`, which replaces everything, and
    `wrangler d1 execute DB --local --file <tmp>`).
 5. Archive as the last commit of the change's PR (`docs: archive <change-id>`),
    once the engineer has confirmed the behaviour in the running app: fold the

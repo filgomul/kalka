@@ -105,7 +105,7 @@ jobs:
         run: |
           pnpm exec wrangler d1 migrations apply DB --env acc --remote
           pnpm exec wrangler deploy --env acc
-          node scripts/seed.ts --demo --replace --out "$RUNNER_TEMP/seed.sql"
+          node scripts/seed.ts --demo --out "$RUNNER_TEMP/seed.sql"
           pnpm exec wrangler d1 execute DB --env acc --remote --file "$RUNNER_TEMP/seed.sql"
       - name: Smoke check
         env:

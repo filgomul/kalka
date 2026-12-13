@@ -1,120 +1,129 @@
-// Turns a data tree (demo data or a real folder) into SQL for the D1 table `files`.
-// node scripts/seed.ts --demo [--replace] --out <file>
-// node scripts/seed.ts <folder> --out <file>
+// Turns the demo data into SQL for the D1 tables, by running every record through the Worker.
+// node scripts/seed.ts --demo --out <file>
 // Then: wrangler d1 execute <db> --file <file>. Bodies are never printed.
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { resolve, join } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { demoTree, type Tree } from '../src/demo.ts'
+import type { DatabaseSync } from 'node:sqlite'
+import { demoTree, memoryFolder, type Tree } from '../src/demo.ts'
 import { todayIso } from '../src/model.ts'
+import { folderStore, openFolder } from '../src/storage.ts'
+import worker from '../worker/index.ts'
+import { migratedDb, sqliteD1 } from '../worker/sqlite-d1.ts'
+import { parse as parseProject } from '../worker/projects/projects.ts'
+import { parse as parseTask } from '../worker/tasks/tasks.ts'
+import { parse as parseLeave } from '../worker/leaves/leaves.ts'
+import { parse as parseMeeting } from '../worker/meetings/meetings.ts'
 
-export const DIRS = ['projekty', 'zadania', 'urlopy', 'spotkania']
-const NAME = /^[A-Za-z0-9._-]+\.json$/
+// The seed writes as a signed-in user; the Worker only needs an e-mail.
+const signedIn = { access: { getIdentity: async () => ({ email: 'seed@example.com' }) } }
 
-export type Row = { path: string; body: string; updatedAt: string }
+// FK order; `seedFile` empties them in reverse (the milestones go with their projects, listed anyway).
+const TABLES = ['architects', 'projects', 'milestones', 'tasks', 'meetings', 'leaves']
+const MAX_STATEMENT = 100_000 // bytes, D1's limit per statement
 
-/** Flattens a tree to rows; throws one error listing every bad file name or non-JSON file. */
-export function treeRows(tree: Tree): Row[] {
-  const rows: Row[] = []
-  const bad: string[] = []
-  const add = (dir: string, name: string, text: string) => {
-    const path = dir ? `${dir}/${name}` : name
-    if (!NAME.test(name)) return void bad.push(`${path}: bad file name`)
-    try {
-      const v = JSON.parse(text)
-      // Minified: one statement per line, and the same JSON for the client.
-      const updatedAt = typeof v?.updatedAt === 'string' ? v.updatedAt : ''
-      rows.push({ path, body: JSON.stringify(v), updatedAt })
-    } catch {
-      bad.push(`${path}: not JSON`)
+// Per folder: the slice's parser and the architect names a record uses.
+const KINDS: [string, (text: string, file: string) => any, (r: any) => string[]][] = [
+  ['projekty', parseProject, (p) => [p.leadArchitect]],
+  ['zadania', parseTask, (t) => [t.assignee, t.reviewer]],
+  ['spotkania', parseMeeting, (m) => [m.architect]],
+  ['urlopy', parseLeave, (l) => [l.architect]],
+]
+
+const files = (tree: Tree, dir: string) => {
+  const sub = tree.get(dir)
+  return sub instanceof Map ? [...sub].filter((e): e is [string, string] => typeof e[1] === 'string') : []
+}
+
+const CONTROL = new RegExp(`[\\0-\\x1f\\x7f${String.fromCharCode(0x2028, 0x2029)}]`)
+/** NULL, a number, `'...'`, or for a string with a control character or line separator a hex literal (no raw line break in the file). */
+function literal(v: unknown): string {
+  if (v === null) return 'NULL'
+  if (typeof v === 'number') return String(v)
+  const s = String(v)
+  return CONTROL.test(s) ? `CAST(X'${Buffer.from(s).toString('hex')}' AS TEXT)` : `'${s.replaceAll("'", "''")}'`
+}
+
+/** The INSERT statements that give the database the records of `tree`, run through the Worker. */
+export async function seedSql(tree: Tree): Promise<string> {
+  const db: DatabaseSync = migratedDb()
+  const env = { DB: sqliteD1(db), ENV: 'local' }
+
+  // architects: the listed ones in order, then every other name the records use, without a position
+  const settings = await openFolder(folderStore(memoryFolder(new Map(tree)))) // a copy: openFolder may create folders
+  const add = db.prepare('INSERT INTO architects (id, name, initials, color, position) VALUES (?, ?, ?, ?, ?)')
+  const known = new Set<string>()
+  settings.architects.forEach((name, i) => {
+    const b = settings.badges[name]
+    add.run(crypto.randomUUID(), name, b?.initials ?? null, b?.color ?? null, i)
+    known.add(name)
+  })
+  for (const [dir, parse, names] of KINDS)
+    for (const [file, text] of files(tree, dir)) {
+      let rec
+      try {
+        rec = parse(text, file)
+      } catch {
+        continue // the PUT below refuses it, naming the file
+      }
+      for (const name of names(rec).filter((n) => n && !known.has(n))) {
+        add.run(crypto.randomUUID(), name, null, null, null)
+        known.add(name)
+      }
     }
-  }
-  const settings = tree.get('kalka.json')
-  if (typeof settings === 'string') add('', 'kalka.json', settings)
-  for (const dir of DIRS) {
-    const sub = tree.get(dir)
-    if (sub instanceof Map) for (const [name, text] of sub) if (typeof text === 'string') add(dir, name, text)
-  }
-  if (bad.length) throw new Error(bad.join('\n'))
-  return rows
+
+  // records, projects first so the links of tasks and meetings hold
+  for (const [dir] of KINDS)
+    for (const [file, text] of files(tree, dir)) {
+      const res = await worker.fetch(
+        new Request(`https://kalka.example/api/files/${dir}/${file}`, { method: 'PUT', body: text, headers: { 'x-kalka-expected': '' } }),
+        env,
+        signedIn,
+      )
+      if (res.status !== 204) throw new Error(`${dir}/${file}: HTTP ${res.status}`)
+    }
+
+  const out: string[] = []
+  for (const table of TABLES)
+    for (const row of db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()) {
+      const cols = Object.keys(row)
+      const sql = `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map((c) => literal(row[c])).join(', ')});`
+      if (Buffer.byteLength(sql) > MAX_STATEMENT) throw new Error(`${table} ${row.id ?? row.project_id}: statement over ${MAX_STATEMENT} bytes`)
+      out.push(sql)
+    }
+  return out.join('\n') + '\n'
 }
 
-const q = (s: string) => `'${s.replaceAll("'", "''")}'`
-
-/** The SQL file text. Demo upserts (and `replace` empties the table first); a folder only inserts what is missing. */
-export function toSql(rows: Row[], opts: { demo: boolean; replace: boolean }): string {
-  const lines = opts.replace ? ['DELETE FROM files;'] : []
-  for (const r of rows) {
-    const values = `(${q(r.path)}, ${q(r.body)}, ${q(r.updatedAt)})`
-    lines.push(
-      opts.demo
-        ? `INSERT INTO files (path, body, updated_at) VALUES ${values} ON CONFLICT(path) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at, deleted_at = NULL;`
-        : `INSERT OR IGNORE INTO files (path, body, updated_at) VALUES ${values};`,
-    )
-  }
-  return lines.join('\n') + '\n'
+/** `seedSql` after emptying every table, so the demo always replaces what is there. */
+export async function seedFile(tree: Tree): Promise<string> {
+  return [...[...TABLES].reverse().map((t) => `DELETE FROM ${t};`), await seedSql(tree)].join('\n')
 }
 
-export type Args = { demo: boolean; replace: boolean; folder?: string; out: string }
-
-export function parseArgs(argv: string[]): Args {
+export function parseArgs(argv: string[]): { out: string } {
   let demo = false
-  let replace = false
   let out = ''
-  let folder: string | undefined
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]
-    if (a === '--demo') demo = true
-    else if (a === '--replace') replace = true
-    else if (a === '--out') out = argv[++i] ?? ''
-    else if (a.startsWith('--')) throw new Error(`unknown option ${a}`)
-    else if (folder === undefined) folder = a
-    else throw new Error('only one folder allowed')
+    if (argv[i] === '--demo') demo = true
+    else if (argv[i] === '--out') out = argv[++i] ?? ''
+    else throw new Error(`unknown option ${argv[i]}`)
   }
+  if (!demo) throw new Error('--demo is required')
   if (!out) throw new Error('--out <file> is required')
-  if (replace && !demo) throw new Error('--replace is only allowed with --demo')
-  if (demo === (folder !== undefined)) throw new Error('give either --demo or a folder')
-  return { demo, replace, folder, out }
+  return { out }
 }
 
-/** Reads kalka.json and the four folders' *.json; missing ones are skipped. Other files are ignored. */
-export function readFolder(dir: string): Tree {
-  const tree: Tree = new Map()
-  const settings = join(dir, 'kalka.json')
+async function main() {
   try {
-    tree.set('kalka.json', readFileSync(settings, 'utf8'))
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-  }
-  for (const d of DIRS) {
-    let names: string[]
-    try {
-      names = readdirSync(join(dir, d))
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
-      throw e
-    }
-    // Every *.json is taken, so that a bad name is reported rather than skipped.
-    tree.set(d, new Map(names.filter((n) => n.endsWith('.json')).map((n) => [n, readFileSync(join(dir, d, n), 'utf8')])))
-  }
-  return tree
-}
-
-function main() {
-  try {
-    const args = parseArgs(process.argv.slice(2))
-    const tree = args.demo ? demoTree(todayIso()) : readFolder(args.folder!)
-    const rows = treeRows(tree)
-    writeFileSync(args.out, toSql(rows, args))
-    const count = (p: string) => rows.filter((r) => r.path.startsWith(p)).length
-    console.error(
-      `${rows.length} files: kalka.json ${count('kalka.json')}, ` + DIRS.map((d) => `${d} ${count(d + '/')}`).join(', ') + ` -> ${args.out}`,
-    )
+    const { out } = parseArgs(process.argv.slice(2))
+    const sql = await seedFile(demoTree(todayIso()))
+    writeFileSync(out, sql)
+    const n = (t: string) => sql.split('\n').filter((l) => l.startsWith(`INSERT INTO ${t} `)).length
+    console.error(TABLES.map((t) => `${t} ${n(t)}`).join(', ') + ` -> ${out}`)
   } catch (e) {
     console.error((e as Error).message)
     process.exit(1)
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main()
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()
