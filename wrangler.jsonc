@@ -46,7 +46,7 @@
       ]
     },
     "prod": {
-      "name": "kalka-prod",
+      "name": "kalka",
       "workers_dev": true,
       "preview_urls": false,
       "vars": { "ENV": "prod" },
