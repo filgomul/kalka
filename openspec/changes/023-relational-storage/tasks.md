@@ -1,0 +1,30 @@
+# Tasks
+
+## 1. Schema and shared Worker parts
+
+- [ ] 1.1 `migrations/0002_tables.sql` as in design.md (architects with id and `position`, all FKs, `save_token`, `DROP TABLE files`). Verify: `wrangler d1 migrations apply DB --local` on a fresh local database runs both migrations; a test loads `0001` then `0002` into `node:sqlite` with `PRAGMA foreign_keys = ON`
+- [ ] 1.2 Split `worker/index.ts` without changing behaviour yet: `auth.ts` (moved as is), `http.ts`, `sqlite-d1.ts` (D1 over `node:sqlite` with `batch` as one transaction with per-statement results and rollback, `PRAGMA foreign_keys = ON`, throws above 100 parameters), thin `index.ts` dispatching by path. Verify: existing Access token, sign-in and limit tests green (`pnpm test`)
+- [ ] 1.3 `worker/record.ts` (conditional insert/update with `RETURNING`, soft delete, live listing, FK error 400) and `worker/architects/architects.ts` (`GET kalka.json` from listed rows in order, plain name without initials and colour, `[]` with no rows, `PUT`/`DELETE kalka.json` 405, names to ids and back). Tests next to them: listed order, initials/colour, a plain name stays a string, unlisted rows not in `kalka.json`, unknown name rejected. Verify: `pnpm test`
+
+## 2. Record slices
+
+- [ ] 2.1 `worker/projects/projects.ts`, `tasks/tasks.ts`, `meetings/meetings.ts`, `leaves/leaves.ts`: parse (id equals file name, type checks on the raw object, the app's parser; throws naming the field), names to ids, rows to JSON and back, listing (projects and milestones in one `batch()`, grouped; architects by `LEFT JOIN`), `PUT` as one `batch()` (projects with the `save_token`-guarded milestone statements), soft delete. `GET <dir>/<file>` 404. Tests in each slice: "storage: Normal read", "storage: Broken record", "storage: Field the app does not know", "storage: Task pointing at an unknown project", "storage: Id does not match the file name", "storage: Unknown architect", "storage: Architect no longer listed", "storage: Nobody assigned", "storage: Milestones reordered", "storage: Conflicting milestone change" (also when the refused body carries the stored `updatedAt`), "storage: Project with tasks deleted"; the 022 tests on the new tables (normal save, two saves at once, delete, API without sign-in, blind overwrite, re-create after delete, size and JSON limits); type check failures in every slice (`"title": null` on a project, a task and a meeting, `"lp": "12"`, `"lp": 1.5`, a `NUL`) are 400 and `parse` names the field without the value; a project save refused mid-batch (FK failure in a later statement) leaves fields and milestones unchanged; absent optional fields stay absent, `''` stays `''`; a soft-deleted project's milestones not listed; purge by hand cascades milestones and clears tasks' and meetings' `project_id`. Verify: `pnpm test`
+- [ ] 2.2 Check on the real local D1: `pnpm build:api`, fresh local D1, `wrangler dev`; by `curl` a project PUT with milestones, a stale PUT (409, milestones unchanged), a task with an unknown `projectId` and one with an unknown assignee (400), a reorder. Record whether `RETURNING` rows show in the batch result or only `meta.changes`, and keep what works. Verify: the four answers as expected
+
+## 3. Seed
+
+- [ ] 3.1 `scripts/seed.ts --demo --out <file>` with `seedSql(tree)` and `seedFile(tree)` through the Worker as in design.md (unlisted architects derived from the records, control characters as hex literals); `--replace` and the folder mode removed; `.github/workflows/deploy.yml` drops `--replace`. `scripts/seed.test.ts`: the app's read path over `apiStore` on the seeded database equals the same over the demo folder (projects, tasks, leaves, meetings, architects and badges, exactly); a made-up tree with an architect used but not listed gets a row without a position and reads back the same; `'`, `\n`, `\r`, emoji and `\u2028` in a note survive; an oversized statement throws naming table and id; `seedFile` run twice gives the same records. Verify: `pnpm test`; `node scripts/seed.ts --demo --out <tmp>` then `wrangler d1 execute DB --local --file <tmp>` runs and `wrangler dev` shows the demo; the same with SQL from a made-up tree holding a multi-line note with quotes and emoji, which reads back intact
+
+## 4. Docs
+
+- [ ] 4.1 `AGENTS.md`: storage paragraph (tables and links instead of one `files` table, names in the JSON and ids in the database, `kalka.json` read-only on the server), Worker layout by feature, seed command without `--replace`; `README.md` where it describes the table or the seed. Verify: `grep -rn "files table\|table \`files\`\|--replace" AGENTS.md README.md CONTRIBUTING.md .github` finds nothing stale
+
+## 5. Migration tool (workspace only, not committed)
+
+- [ ] 5.1 `D:/PersonalRepos/kalka-local/migrate.ts` and `migrate.test.ts` as in design.md, importing from the main checkout. Tests on the demo tree and a made-up messy folder: clean run with counts; refused cases listed at once (bad name, name not `<id>.json` incl. a sync copy, wrong type, two architects with one name) with nothing written; fixes listed (orphan task link, unknown keys by path, dropped milestone, older format, unlisted architect); output holds no field value; round trip matches; `--verify` passes on an export-like SQL and names file and field after one value is altered. Verify: `node --test D:/PersonalRepos/kalka-local/migrate.test.ts` (with this branch checked out in the main checkout, or after merge); nothing of it in `git status`
+
+## 6. Verify
+
+- [ ] 6.1 `pnpm test`, `pnpm build`, `pnpm build:api`, `openspec validate --all --strict` green
+- [ ] 6.2 Verify in the running dev environment: `pnpm dev` with `?demo` (folder version unchanged); local D1 migrated from scratch and seeded from demo, `wrangler dev`: edit a project and reorder its milestones, add/move/delete tasks with assignee and reviewer, add a meeting and a leave, conflict from a second tab, refresh shows everything
+- [ ] 6.3 After merge: the `acc` release applies `0002`, re-seeds, smoke check green; a tester clicks through `acc` (projects, milestones, tasks, meetings, leaves; never "Wyloguj")
