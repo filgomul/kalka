@@ -22,7 +22,7 @@
 
 - [x] 4.1 R2 state bucket (jurisdiction eu); `infra/account` applied; `infra/env` for `acc` applied with D1 only, id into `wrangler.jsonc`
 - [x] 4.2 Migrations, `wrangler deploy --env acc`, full `infra/env` apply for `acc` (Access with the engineer's e-mail only), seed from demo
-- [ ] 4.3 Check from outside: the address without sign-in shows only the Access page; `curl` to `/api/files/projekty/` gets no data; an address not on the list gets no code
+- [x] 4.3 Check from outside: the address without sign-in shows only the Access page; `curl` to `/api/files/projekty/` gets no data; an address not on the list gets no code
 
 ## 5. Docs
 
