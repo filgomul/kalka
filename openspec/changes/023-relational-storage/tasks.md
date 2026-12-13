@@ -26,5 +26,5 @@
 ## 6. Verify
 
 - [x] 6.1 `pnpm test`, `pnpm build`, `pnpm build:api`, `openspec validate --all --strict` green
-- [ ] 6.2 Verify in the running dev environment: `pnpm dev` with `?demo` (folder version unchanged); local D1 migrated from scratch and seeded from demo, `wrangler dev`: edit a project and reorder its milestones, add/move/delete tasks with assignee and reviewer, add a meeting and a leave, conflict from a second tab, refresh shows everything
-- [ ] 6.3 After merge: the `acc` release applies `0002`, re-seeds, smoke check green; a tester clicks through `acc` (projects, milestones, tasks, meetings, leaves; never "Wyloguj")
+- [x] 6.2 Verify in the running dev environment: `pnpm dev` with `?demo` (folder version unchanged); local D1 migrated from scratch and seeded from demo, `wrangler dev`: edit a project and reorder its milestones, add/move/delete tasks with assignee and reviewer, add a meeting and a leave, conflict from a second tab, refresh shows everything
+- [x] 6.3 After merge: the `acc` release applies `0002`, re-seeds, smoke check green; a tester clicks through `acc` (projects, milestones, tasks, meetings, leaves; never "Wyloguj")
