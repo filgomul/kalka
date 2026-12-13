@@ -16,7 +16,7 @@
 - [x] 3.1 `scripts/seed.ts` (`--demo [--replace]` or a folder, `--out <file>`); folder mode `INSERT OR IGNORE` only; fails on bad file names or non-JSON before writing. Test: demo output loaded into `node:sqlite` with the migration gives one live row per demo file; a bad file name fails. Verify: `pnpm test`
 - [x] 3.2 `infra/account/` and `infra/env/`: provider, R2 `s3` backend (key per root), D1 with `prevent_destroy`, Worker-level Access app with an Allow policy from `var.allowed_emails`, one-time PIN login method; outputs D1 id. Verify: `terraform fmt -check`, `terraform init -backend=false && terraform validate` in both
 - [x] 3.3 `.github/workflows/deploy.yml` (checks on PR and `main`; `acc` on `main`; `prod` after approval, same SHA and `dist`; smoke check), actions pinned by SHA. Verify: careful read; first real run after merge
-- [ ] 3.4 GitHub environments `acc` and `prod` (deployments from `main` only; `prod` with the engineer as required reviewer) and their secrets (`acc` set; `prod` at the cut-over). Verify: `gh api repos/{owner}/{repo}/environments`
+- [x] 3.4 GitHub environments `acc` and `prod` (deployments from `main` only; `prod` with the engineer as required reviewer) and their secrets (`APP_URL` a secret too). Verify: `gh api repos/{owner}/{repo}/environments`
 
 ## 4. Bootstrap (acc now, prod at cut-over)
 

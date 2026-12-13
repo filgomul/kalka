@@ -48,7 +48,7 @@ terraform -chdir=infra/env output access_aud   # into wrangler.jsonc, env.acc.va
 ```
 
 Until the last step the Worker answers 401 to every API call. Then set the GitHub environment
-secrets and the variable `APP_URL` (see below).
+secrets, `APP_URL` included (see below).
 
 ## Releases
 
@@ -62,7 +62,8 @@ GitHub environment `acc` and `prod`, each with:
 
 - secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY`, `TF_ALLOWED_EMAILS` (JSON list);
-- variable `APP_URL`: the Worker's address, no trailing path.
+- secret `APP_URL`: the Worker's address, no trailing path. A secret, not a variable, so the
+  public Actions logs mask it.
 
 ## Notes
 
