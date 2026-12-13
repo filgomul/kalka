@@ -109,7 +109,7 @@ jobs:
           pnpm exec wrangler d1 execute DB --env acc --remote --file "$RUNNER_TEMP/seed.sql"
       - name: Smoke check
         env:
-          APP_URL: ${{ vars.APP_URL }}
+          APP_URL: ${{ secrets.APP_URL }} # a secret, so public logs mask the address
         run: &smoke |
           test -n "$APP_URL" || { echo "APP_URL is not set"; exit 1; }
           # Without a session Access must redirect to its login page (a bare 401 would mean the
@@ -163,5 +163,5 @@ jobs:
           pnpm exec wrangler deploy --env prod
       - name: Smoke check
         env:
-          APP_URL: ${{ vars.APP_URL }}
+          APP_URL: ${{ secrets.APP_URL }} # a secret, so public logs mask the address
         run: *smoke
