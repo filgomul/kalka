@@ -128,9 +128,10 @@ subdomain (one-time dashboard steps), the state bucket (bootstrap).
   resource.
 - Order on a release: `terraform apply` (account, then env) → D1 migrations →
   `wrangler deploy` → seed (`acc` only) → smoke check. The very first run needs the Worker
-  to exist before its Access app: bootstrap does `apply` without the Access resources
-  (`-target` the D1), `wrangler deploy`, then a full `apply`. Until that full apply the
-  Worker answers 401 to every API call (no `ctx.access`), so nothing leaks in between.
+  to exist before its Access app: bootstrap does `apply -var protect_worker=false` (D1 only), `wrangler deploy`,
+  then a full `apply`. Until that full apply the Worker answers 401 to every API call (no
+  identity), so nothing leaks in between. After `apply` the release fails if `ACCESS_AUD` in
+  `wrangler.jsonc` differs from the Terraform output `access_aud` (a recreated Access app).
 
 ## Environments
 
@@ -176,6 +177,9 @@ file given with `--out` (wrangler's `d1 execute --file` takes a file, not stdin)
   workflow, not prod data from someone holding the token.
 - Any Access app covering the Worker authenticates its requests: never add account-wide
   "all Workers" policies.
+- `terraform apply -auto-approve` with no plan shown before the `prod` approval: approving
+  `prod` approves the same commit that already applied to `acc`, including the account-wide
+  root (the login method), which `acc` applies first.
 - Time Travel lives in the same Cloudflare account as the data.
 - `acc` is wiped on every release; QA data lasts until the next merge.
 - Whole collections are fetched on every load; fine for hundreds of records.

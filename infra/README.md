@@ -52,7 +52,8 @@ secrets and the variable `APP_URL` (see below).
 
 ## Releases
 
-`.github/workflows/deploy.yml` runs the same `apply` on every merge to `main`: `acc` first,
+`.github/workflows/deploy.yml` runs the same `apply` on every merge to `main` (and stops if
+`ACCESS_AUD` in `wrangler.jsonc` no longer matches the output `access_aud`): `acc` first,
 then `prod` after approval. Order: `terraform apply` (account, then env) -> D1 migrations ->
 `wrangler deploy` -> seed (`acc` only) -> smoke check. Nothing here is run by hand after
 bootstrap.

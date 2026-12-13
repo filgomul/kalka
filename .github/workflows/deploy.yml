@@ -2,6 +2,7 @@ name: Deploy
 
 # PR and main: checks only. main: acc, then prod after the environment's approval.
 # Secrets and variables live in the GitHub environments acc and prod (see infra/README.md).
+# Secrets are given only to the steps that call Cloudflare, never to setup or install steps.
 
 on:
   pull_request:
@@ -17,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -26,6 +29,7 @@ jobs:
           cache: pnpm
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
+          terraform_version: 1.16.6
           terraform_wrapper: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm test
@@ -47,15 +51,10 @@ jobs:
     concurrency:
       group: acc
       cancel-in-progress: false
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_allowed_emails: ${{ secrets.TF_ALLOWED_EMAILS }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -65,6 +64,7 @@ jobs:
           cache: pnpm
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
+          terraform_version: 1.16.6
           terraform_wrapper: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm build:api
@@ -73,8 +73,16 @@ jobs:
           name: dist-${{ github.sha }}
           path: dist
           if-no-files-found: error
+      # The account root is applied here, so acc tries any change to it before prod does.
       - name: Terraform apply (account, acc)
-        run: |
+        env: &cloudflare
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TF_VAR_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TF_VAR_allowed_emails: ${{ secrets.TF_ALLOWED_EMAILS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: &apply |
           endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.eu.r2.cloudflarestorage.com"
           apply() { # root, state key, extra terraform args
             local root=$1 key=$2; shift 2
@@ -84,24 +92,35 @@ jobs:
             terraform -chdir="$root" apply -auto-approve -input=false -no-color "$@"
           }
           apply infra/account account.tfstate
-          apply infra/env acc.tfstate -var env=acc
-      - run: pnpm exec wrangler d1 migrations apply DB --env acc --remote
-      - run: pnpm exec wrangler deploy --env acc
-      - name: Seed demo data
+          apply infra/env "$ENV_NAME.tfstate" -var env="$ENV_NAME"
+          # The Worker checks tokens against ACCESS_AUD in wrangler.jsonc: a recreated Access app
+          # changes it, and deploying the old value would lock everyone out.
+          aud=$(terraform -chdir=infra/env output -raw access_aud)
+          grep -q "\"ACCESS_AUD\": \"$aud\"" wrangler.jsonc || {
+            echo "ACCESS_AUD in wrangler.jsonc (env.$ENV_NAME) differs from the Terraform output access_aud"
+            exit 1
+          }
+      - name: Migrate, deploy, seed
+        env: *cloudflare
         run: |
+          pnpm exec wrangler d1 migrations apply DB --env acc --remote
+          pnpm exec wrangler deploy --env acc
           node scripts/seed.ts --demo --replace --out "$RUNNER_TEMP/seed.sql"
           pnpm exec wrangler d1 execute DB --env acc --remote --file "$RUNNER_TEMP/seed.sql"
       - name: Smoke check
         env:
           APP_URL: ${{ vars.APP_URL }}
-        run: |
+        run: &smoke |
           test -n "$APP_URL" || { echo "APP_URL is not set"; exit 1; }
-          code=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/body" -w '%{http_code}' "${APP_URL%/}/api/files/projekty/")
-          echo "status $code"
-          if [ "$code" = 200 ] || grep -q '"file"' "$RUNNER_TEMP/body"; then
-            echo "API answered without a session"
-            exit 1
-          fi
+          # Without a session Access must redirect to its login page (a bare 401 would mean the
+          # Access app is gone and the Worker alone is refusing).
+          out=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code} %{redirect_url}' "${APP_URL%/}/api/files/projekty/")
+          case "$out" in
+            "302 https://"*.cloudflareaccess.com/*) echo "status 302 to the Access login" ;;
+            *) echo "status ${out%% *}: expected a redirect to the Access login"; exit 1 ;;
+          esac
+    env:
+      ENV_NAME: acc
 
   prod:
     needs: acc
@@ -111,16 +130,12 @@ jobs:
       group: prod
       cancel-in-progress: false
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_allowed_emails: ${{ secrets.TF_ALLOWED_EMAILS }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      ENV_NAME: prod
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -130,6 +145,7 @@ jobs:
           cache: pnpm
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
+          terraform_version: 1.16.6
           terraform_wrapper: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       # The client built (and checked on acc) in the acc job, not rebuilt.
@@ -138,27 +154,14 @@ jobs:
           name: dist-${{ github.sha }}
           path: dist
       - name: Terraform apply (account, prod)
+        env: *cloudflare
+        run: *apply
+      - name: Migrate, deploy
+        env: *cloudflare
         run: |
-          endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.eu.r2.cloudflarestorage.com"
-          apply() { # root, state key, extra terraform args
-            local root=$1 key=$2; shift 2
-            terraform -chdir="$root" init -input=false -no-color -reconfigure \
-              -backend-config="bucket=kalka-tfstate" -backend-config="key=$key" \
-              -backend-config="endpoints={s3=\"$endpoint\"}"
-            terraform -chdir="$root" apply -auto-approve -input=false -no-color "$@"
-          }
-          apply infra/account account.tfstate
-          apply infra/env prod.tfstate -var env=prod
-      - run: pnpm exec wrangler d1 migrations apply DB --env prod --remote
-      - run: pnpm exec wrangler deploy --env prod
+          pnpm exec wrangler d1 migrations apply DB --env prod --remote
+          pnpm exec wrangler deploy --env prod
       - name: Smoke check
         env:
           APP_URL: ${{ vars.APP_URL }}
-        run: |
-          test -n "$APP_URL" || { echo "APP_URL is not set"; exit 1; }
-          code=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/body" -w '%{http_code}' "${APP_URL%/}/api/files/projekty/")
-          echo "status $code"
-          if [ "$code" = 200 ] || grep -q '"file"' "$RUNNER_TEMP/body"; then
-            echo "API answered without a session"
-            exit 1
-          fi
+        run: *smoke
