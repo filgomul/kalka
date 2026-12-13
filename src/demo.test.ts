@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { demoFolder } from './demo.ts'
-import { openFolder, readProjects, saveProject } from './storage.ts'
+import { folderStore, openFolder, readProjects, saveProject } from './storage.ts'
 import { addDays, addMonths, monday } from './calendar.ts'
 import { byWeek, TASK_STATUSES } from './tasks.ts'
 import { MEETING_TYPES } from './meetings.ts'
@@ -9,7 +9,7 @@ import { MEETING_TYPES } from './meetings.ts'
 const TODAY = '2026-11-11'
 
 async function open(today = TODAY) {
-  const dir = demoFolder(today)
+  const dir = folderStore(demoFolder(today))
   const settings = await openFolder(dir)
   return { dir, settings, ...(await readProjects(dir)) }
 }

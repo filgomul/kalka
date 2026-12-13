@@ -57,6 +57,13 @@ export const t = {
   demoBrowser: 'Pełna wersja działa w Google Chrome i Microsoft Edge, bo zapisuje dane w folderze na dysku.',
   demoExit: 'Wyjdź z wersji demo',
   loadFailed: 'Nie udało się wczytać wersji demo',
+  serverFailed: 'Nie udało się wczytać danych z serwera',
+  sessionExpired: 'Sesja wygasła albo serwer nie odpowiada. Zaloguj się ponownie i zapisz jeszcze raz.',
+  loginNewTab: 'Zaloguj się w nowej karcie',
+  reload: 'Odśwież stronę',
+  signedIn: 'zalogowany adres e-mail',
+  logout: 'Wyloguj',
+  accBanner: 'Środowisko testowe - zmyślone dane, mogą zniknąć przy następnym wydaniu.',
   brokenFiles: 'Nie udało się odczytać plików:',
   syncConflict: 'konflikt synchronizacji',
 

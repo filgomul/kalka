@@ -10,7 +10,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\" \"worker/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "build:api": "tsc --noEmit && vite build --mode api"
   },
   "dependencies": {
     "preact": "^11.0.1"
@@ -20,6 +21,7 @@
     "@types/node": "^26.6.5",
     "@types/wicg-file-system-access": "^2023.10.7",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "wrangler": "^4.173.0"
   }
 }

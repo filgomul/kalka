@@ -22,7 +22,7 @@ import { projectIdChoices } from './calendar.ts'
 import { meetingTypeLabels, t } from './pl.ts'
 import { ConflictError, deleteMeeting, saveMeeting, type LoadedMeeting } from './storage.ts'
 import { withParam, type ViewProps } from './calendar-view.tsx'
-import { Portal } from './board.tsx'
+import { ErrorLine, failMessage, Portal } from './board.tsx'
 import type { Data } from './main.tsx'
 
 export type MeetingProps = ViewProps & { reloadMeetings: () => Promise<void> }
@@ -99,8 +99,8 @@ export function useMeetingEdit(data: Data, reloadMeetings: () => Promise<void>) 
           key={open.file || open.meeting.id}
           loaded={open}
           data={data}
-          onSave={(m) => run(() => saveMeeting(data.dir, prepareMeetingForSave(m), open.file || `${m.id}.json`, open.meeting.updatedAt))}
-          onRemove={() => run(() => deleteMeeting(data.dir, open.file, open.meeting.updatedAt))}
+          onSave={(m) => run(() => saveMeeting(data.store, prepareMeetingForSave(m), open.file || `${m.id}.json`, open.meeting.updatedAt))}
+          onRemove={() => run(() => deleteMeeting(data.store, open.file, open.meeting.updatedAt))}
           // the close event comes a moment later; it must not close a dialog opened since
           onClose={() => setOpen((o) => (o === open ? null : o))}
         />
@@ -137,7 +137,7 @@ function MeetingDialog({ loaded, data, onSave, onRemove, onClose }: DialogProps)
       await action()
       ref.current?.close()
     } catch (err) {
-      setError(`${t.saveFailed} ${(err as Error).message}`)
+      setError(failMessage(err))
       setBusy(false)
     }
   }
@@ -193,7 +193,7 @@ function MeetingDialog({ loaded, data, onSave, onRemove, onClose }: DialogProps)
           <textarea rows={5} value={draft.note} onInput={(e) => set({ note: e.currentTarget.value })} />
         </label>
         <div class="dialog-actions">
-          {error && <p class="error" role="alert">{error}</p>}
+          {error && <ErrorLine text={error} />}
           {loaded.file && (
             <button type="button" class="danger" disabled={busy} onClick={() => confirm(t.confirmRemoveMeeting(loaded.meeting.title)) && act(onRemove)}>
               {t.remove}
@@ -426,7 +426,7 @@ export function MeetingsSection({ data, project, reloadMeetings }: { data: Data;
         </div>
         <button type="button" onClick={() => edit.add(project.id, project.leadArchitect)}>+ {t.addMeeting}</button>
       </div>
-      {edit.error && <p class="error" role="alert">{edit.error}</p>}
+      {edit.error && <ErrorLine text={edit.error} />}
       {view === 'cards' ? <MeetingCards {...list} /> : <MeetingTable {...list} />}
       {edit.dialog}
     </section>
@@ -467,7 +467,7 @@ export function MeetingsView({ data, params, onParams, reloadMeetings }: Meeting
         </label>
       </div>
 
-      {edit.error && <p class="error" role="alert">{edit.error}</p>}
+      {edit.error && <ErrorLine text={edit.error} />}
       <MeetingTable data={data} current={current} past={past} onOpen={edit.edit} withProject />
       {edit.dialog}
     </main>

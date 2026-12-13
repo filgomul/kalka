@@ -316,17 +316,21 @@ export function demoFiles(today: string) {
   return { settings, projects, tasks, leaves, meetings }
 }
 
-/** The demo folder for `today`: a fresh in-memory copy each call. */
-export function demoFolder(today: string): FileSystemDirectoryHandle {
+/** The demo files for `today` as a folder tree: kalka.json and one file per record in each folder. */
+export function demoTree(today: string): Tree {
   const f = demoFiles(today)
   const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n'
   const folder = (items: { id: string }[]): Tree => new Map(items.map((v) => [`${v.id}.json`, json(v)]))
-  const tree: Tree = new Map<string, string | Tree>([
+  return new Map<string, string | Tree>([
     ['kalka.json', json(f.settings)],
     ['projekty', folder(f.projects)],
     ['zadania', folder(f.tasks)],
     ['urlopy', folder(f.leaves)],
     ['spotkania', folder(f.meetings)],
   ])
-  return memoryFolder(tree, t.demoName)
+}
+
+/** The demo folder for `today`: a fresh in-memory copy each call. */
+export function demoFolder(today: string): FileSystemDirectoryHandle {
+  return memoryFolder(demoTree(today), t.demoName)
 }

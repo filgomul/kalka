@@ -7,7 +7,8 @@ open a pull request or contact the maintainer.
 
 See "Prerequisites" and "Install and start" in the [README](README.md). Use
 `pnpm install --ignore-scripts` (also set in `.npmrc`). Add packages only with a stated
-reason: `pnpm add <pkg> --ignore-scripts`.
+reason: `pnpm add <pkg> --ignore-scripts`. Infrastructure (Terraform in `infra/`, the
+Worker in `worker/`) is described in [infra/README.md](infra/README.md).
 
 ## Rules
 
@@ -30,8 +31,9 @@ are in [AGENTS.md](AGENTS.md); in short:
    Wait for review of the proposal.
 3. Once approved, implement `tasks.md` in order. Spec, code and tests change in one
    branch and one PR.
-4. Run `pnpm test` and `pnpm build`; check the change in `pnpm dev`
-   (`http://localhost:5173/kalka/?demo` needs no data folder).
+4. Run `pnpm test`, `pnpm build` and `pnpm build:api`; check the change in `pnpm dev`
+   (`http://localhost:5173/?demo` needs no data folder). A change to the server version
+   is also checked with `wrangler dev` (see AGENTS.md).
 5. Archive the change as the last commit of the PR (`docs: archive <change-id>`).
    Merge with a merge commit or rebase, not squash.
 
@@ -41,4 +43,5 @@ change folder: fix the code and add a test.
 Commits: clear, conventional messages (`feat:`, `fix:`, `docs:` ...).
 
 The OpenSpec CLI and its `/opsx:*` commands are optional; setup is in `CLAUDE.md`.
-Merging to `main` deploys to GitHub Pages.
+Merging to `main` releases `acc` (staging, made-up data) and the GitHub Pages folder
+version; `prod` is released by approving the waiting job in GitHub. QA happens on `acc`.

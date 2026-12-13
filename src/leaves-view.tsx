@@ -6,6 +6,7 @@ import { badgeFor } from './tasks.ts'
 import { months, t, weekdays } from './pl.ts'
 import { ConflictError, deleteLeave, saveLeave, type LoadedLeave } from './storage.ts'
 import { withParam, type ViewProps } from './calendar-view.tsx'
+import { ErrorLine, failMessage } from './board.tsx'
 import type { Data } from './main.tsx'
 
 export type LeaveProps = ViewProps & { reloadLeaves: () => Promise<void> }
@@ -34,8 +35,8 @@ export function useLeaveEdit(data: Data, reloadLeaves: () => Promise<void>, remo
     }
   }
 
-  const save = (before: LoadedLeave, leave: Leave) => run(() => saveLeave(data.dir, leave, before.file || `${leave.id}.json`, before.leave.updatedAt))
-  const remove = (l: LoadedLeave) => run(() => deleteLeave(data.dir, l.file, l.leave.updatedAt))
+  const save = (before: LoadedLeave, leave: Leave) => run(() => saveLeave(data.store, leave, before.file || `${leave.id}.json`, before.leave.updatedAt))
+  const remove = (l: LoadedLeave) => run(() => deleteLeave(data.store, l.file, l.leave.updatedAt))
   const confirmed = (l: LoadedLeave) => confirm(t.confirmRemoveLeave(l.leave.architect, formatRange(l.leave)))
 
   return {
@@ -44,7 +45,7 @@ export function useLeaveEdit(data: Data, reloadLeaves: () => Promise<void>, remo
     add: () => setOpen({ leave: emptyLeave(), file: '', duplicate: false }),
     /** The row button's delete, after the confirm box. */
     askRemove: (l: LoadedLeave) => {
-      if (confirmed(l)) remove(l).catch((e) => setError(`${t.saveFailed} ${(e as Error).message}`))
+      if (confirmed(l)) remove(l).catch((e) => setError(failMessage(e)))
     },
     dialog: open && (
       <LeaveDialog
@@ -84,7 +85,7 @@ function LeaveDialog({ loaded, architects, onSave, onRemove, onClose }: DialogPr
     try {
       if ((await action()) !== false) ref.current?.close()
     } catch (err) {
-      setError(`${t.saveFailed} ${(err as Error).message}`)
+      setError(failMessage(err))
     } finally {
       setBusy(false)
     }
@@ -114,7 +115,7 @@ function LeaveDialog({ loaded, architects, onSave, onRemove, onClose }: DialogPr
           <RangePicker from={draft.from} to={draft.to} onPick={(from, to) => set({ from, to })} />
         </fieldset>
         <div class="dialog-actions">
-          {error && <p class="error" role="alert">{error}</p>}
+          {error && <ErrorLine text={error} />}
           {onRemove && <button type="button" class="danger" disabled={busy} onClick={() => act(onRemove)}>{t.remove}</button>}
           <button type="button" onClick={() => ref.current?.close()}>{t.cancel}</button>
           <button class="primary" type="submit" disabled={busy}>{busy ? t.saving : t.save}</button>
@@ -171,7 +172,7 @@ export function LeavesView({ data, params, onParams, reloadLeaves }: LeaveProps)
         </label>
       </div>
 
-      {edit.error && <p class="error" role="alert">{edit.error}</p>}
+      {edit.error && <ErrorLine text={edit.error} />}
 
       <div class="table">
         <table class="leaves">

@@ -43,6 +43,7 @@ import { formatTimes, formatWhen } from './meetings.ts'
 import { projectTitleOf, useMeetingEdit } from './meetings-view.tsx'
 import { badgeFor, textOn } from './tasks.ts'
 import type { LoadedLeave, LoadedMeeting } from './storage.ts'
+import { ErrorLine } from './board.tsx'
 import type { Data } from './main.tsx'
 
 export type ViewProps = {
@@ -263,8 +264,8 @@ export function CalendarView(props: ViewProps & { reloadLeaves: () => Promise<vo
         </div>
       )}
 
-      {edit.error && <p class="error" role="alert">{edit.error}</p>}
-      {meetingEdit.error && <p class="error" role="alert">{meetingEdit.error}</p>}
+      {edit.error && <ErrorLine text={edit.error} />}
+      {meetingEdit.error && <ErrorLine text={meetingEdit.error} />}
 
       {isGantt ? <Gantt all={all} params={params} today={today} range={range} label={short} /> : isOverview ? <Overview {...parts} range={range} /> : <MonthView {...parts} month={month} />}
       {edit.dialog}

@@ -6,13 +6,21 @@ replaces an Excel sheet. Used by the studio owner and a few employees. Polish UI
 
 ## How it fits together
 
-- **storage**: opens the shared data folder (synced to every PC by a file-sync
-  client) through the File System Access API. One JSON file per project in
-  `projekty/`, one per task in `zadania/`, one per leave in `urlopy/`, one per meeting in
-  `spotkania/`, settings in `kalka.json`. No server, no
-  accounts: whoever has the folder has the data. Reading the remembered folder
-  (at startup or after "Otwórz folder Kalka") gives up after 5 s (`LOAD_TIMEOUT_MS`), as
-  a stuck sync client never answers, and offers picking the folder again.
+- **storage**: one code base, two versions behind a small `Store` seam in `src/storage.ts`
+  (parsing and normalising stay shared). The **folder version** (`folderStore`, built with
+  `pnpm build`) opens the shared data folder (synced to every PC by a file-sync client)
+  through the File System Access API: no server, no accounts, whoever has the folder has
+  the data. The **server version** (`apiStore`, built with `pnpm build:api`, `--mode api`)
+  is a Cloudflare Worker with a D1 database in the EU behind Worker-level Cloudflare Access
+  (e-mail codes, allow-list kept in Cloudflare); the Worker keeps each record's JSON in one
+  `files` table under the same paths, soft-deletes, and refuses a stale save atomically.
+  Both use one record per project in `projekty/`, per task in `zadania/`, per leave in
+  `urlopy/`, per meeting in `spotkania/`, settings in `kalka.json`. Reading the
+  remembered folder (at startup or after "Otwórz folder Kalka") gives up after 5 s
+  (`LOAD_TIMEOUT_MS`), as a stuck sync client never answers, and offers picking the folder
+  again. The server version has no picker; an expired session keeps an open form and offers
+  signing in again in a new tab. The folder version stays until the studio's data moves to
+  `prod`.
 - **settings**: `kalka.json` lists the architects, each a name or
   `{ "name", "initials", "color" }` (hex); initials and colour fill the task card and
   meeting circles; the colour also marks the architect's leaves and meetings.
@@ -48,8 +56,8 @@ replaces an Excel sheet. Used by the studio owner and a few employees. Polish UI
   and adds, edits and deletes them; clicking a leave in the calendar opens the same
   dialog. Each leave change is written at once to its own file.
 - **demo**: `?demo` before the hash (or the "Wersja demo" link on the start screen)
-  opens made-up data in an in-memory folder instead of the real one, which is never
-  touched; changes live until reload. The data is built in `src/demo.ts` from today's
+  opens made-up data in memory instead of the real data, which is never touched, in both
+  versions; changes live until reload. The data is built in `src/demo.ts` from today's
   date; a new feature worth showing adds its data there.
 - A project's milestones are an ordered list (`timeline`) seeded from a template
   ("projekt budowlany", "projekt wnętrz", "inny") when the project is created; the
@@ -110,16 +118,25 @@ Each area has a living spec in `openspec/specs/<area>/spec.md` once a change has
 
 - TypeScript, Vite, Preact. App code in `src/`. No other
   runtime dependency without a stated reason; no router, date, calendar or CSS libraries.
+- Server version: Cloudflare Worker (`worker/`), D1 (`migrations/`), Access, all on free
+  plans; `wrangler` is a dev dependency (deploy, D1, local server). Infrastructure is
+  Terraform in `infra/` (D1, Access app and policy, login method; state in an EU R2
+  bucket), run by CI, not an npm package; see `infra/README.md`. The allow-list e-mails and
+  account ids never go in the repo.
 - Tests: `node --test` on `*.test.ts` (Node 24 runs TypeScript directly; keep to
   erasable syntax, no enums). Pure logic lives in plain modules so it is testable
   without a browser.
-- Runs only in Chrome and Edge (File System Access API) and only when served over
-  HTTPS or localhost; browsers reject the API on `file://` pages. Only the demo
-  (`?demo`) opens in other browsers.
-- Hosted on GitHub Pages from a public repo, so the repo must never contain project
-  data (addresses, client or contractor names). `*.csv` and `*.xlsx` are gitignored.
-- Small production tool, built lean. Out of scope for now: auth, backend, analytics,
-  offline mode, merging concurrent edits.
+- The folder version runs only in Chrome and Edge (File System Access API) and only
+  when served over HTTPS or localhost; browsers reject the API on `file://` pages. Only
+  the demo (`?demo`) opens in other browsers. The server version works in any current
+  browser.
+- Hosting: the folder version on GitHub Pages until the cut-over to `prod`, the server
+  version on Cloudflare Workers (`acc` and `prod`). The repo is public, so it must never
+  contain project data (addresses, client or contractor names). `*.csv` and `*.xlsx` are
+  gitignored.
+- Small production tool, built lean. Out of scope for now: per-person accounts and
+  rights (everyone signed in sees and edits everything), analytics, offline mode, merging
+  concurrent edits.
 - Writing: UI strings in Polish, kept in `src/pl.ts`; milestone style and template
   names live in `src/model.ts` as default data. Plain dash instead of em dash in
   every file. No Co-Authored-By lines in commits.
@@ -138,13 +155,20 @@ The OpenSpec CLI and its `/opsx:*` commands are optional; setup is in `CLAUDE.md
 3. Once the engineer approves, work through `tasks.md` in order and tick each
    task off. Spec, code and tests change together, in one branch and one PR.
 4. Run the tests, then report what changed and how to verify it. For a quick look
-   in the dev server, `http://localhost:5173/kalka/?demo` needs no data folder.
+   in the dev server, `http://localhost:5173/?demo` needs no data folder. The server
+   version runs locally with `pnpm build:api`, then `wrangler dev` (local D1:
+   `wrangler d1 migrations apply DB --local`; seed with
+   `node scripts/seed.ts --demo --replace --out <tmp>` and
+   `wrangler d1 execute DB --local --file <tmp>`).
 5. Archive as the last commit of the change's PR (`docs: archive <change-id>`),
    once the engineer has confirmed the behaviour in the running app: fold the
    deltas into `openspec/specs/` and move the folder to
    `openspec/changes/archive/YYYY-MM-DD-<change-id>/`. Merge the PR with a merge
    commit or rebase, not squash, so the change and archive commits stay apart.
-   Merging to `main` deploys, so `openspec/specs/` on `main` describes what is live.
+   Merging to `main` releases `acc` (staging, made-up data, re-seeded on every release)
+   and the Pages folder version. `prod` is released by approving the waiting `prod` job
+   in GitHub, after QA on `acc` has passed. So `openspec/specs/` on `main` describes
+   `acc`; `prod` follows once approved.
 
 No change folder needed for:
 
@@ -157,5 +181,6 @@ No change folder needed for:
 pnpm install --ignore-scripts
 pnpm dev
 pnpm test
-pnpm build
+pnpm build       # folder version
+pnpm build:api   # server version (--mode api)
 ```

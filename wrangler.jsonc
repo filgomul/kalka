@@ -1,0 +1,64 @@
+{
+  // Top level = local (wrangler dev). workers_dev false: a bare `wrangler deploy` publishes nothing reachable.
+  // Account id comes from CLOUDFLARE_ACCOUNT_ID, never from this file.
+  "name": "kalka-local",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": { "enabled": false },
+  "vars": { "ENV": "local" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kalka-local",
+      "database_id": "local",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Simulated sign-in for wrangler dev only; no effect on deployed Workers.
+  "access": {
+    "dev": { "aud": "local", "identity": { "email": "dev@example.com" } }
+  },
+  "env": {
+    "acc": {
+      "name": "kalka-acc",
+      "workers_dev": true,
+      "preview_urls": false,
+      // ACCESS_AUD from the Terraform output access_aud; ACCESS_TEAM is the Zero Trust team domain.
+      "vars": {
+        "ENV": "acc",
+        "ACCESS_TEAM": "https://little-band-31ff.cloudflareaccess.com",
+        "ACCESS_AUD": "0d078af799b56b4f2bfdaaa1257eb65828f4f559a1695ae104c20cc25c4fd00c"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "kalka-acc",
+          // From the Terraform output d1_id (infra/env, acc).
+          "database_id": "5cf5eb72-3650-4eb0-b909-44184bd3c049",
+          "migrations_dir": "migrations"
+        }
+      ]
+    },
+    "prod": {
+      "name": "kalka-prod",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": { "ENV": "prod" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "kalka-prod",
+          // Placeholder: bootstrap fills in the id from the Terraform output.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
+}

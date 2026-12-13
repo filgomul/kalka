@@ -26,7 +26,7 @@
 
 ## 5. Docs
 
-- [x] 5.1 `AGENTS.md`, `README.md`, `CONTRIBUTING.md`: two versions, environments, `infra/`, release by approval, QA on `acc`, `openspec/specs/` on `main` describes `acc`; `docs/backend-research.md` matches the single `files` table
+- [x] 5.1 `AGENTS.md`, `README.md`, `CONTRIBUTING.md`: two versions, environments, `infra/`, release by approval, QA on `acc`, `openspec/specs/` on `main` describes `acc`
 
 ## 6. Verify
 
