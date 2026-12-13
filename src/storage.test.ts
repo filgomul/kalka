@@ -4,8 +4,10 @@ import { emptyProject, withTimeline } from './model.ts'
 import { emptyTask } from './tasks.ts'
 import { emptyLeave } from './leaves.ts'
 import { emptyMeeting } from './meetings.ts'
-import { ConflictError, deleteLeave, deleteMeeting, deleteTask, openFolder, readLeaves, readMeetings, readProjects, readTasks, saveLeave, saveMeeting, saveProject, saveTask, withTimeout } from './storage.ts'
-import { memoryFolder as dirHandle, type Tree } from './demo.ts'
+import { apiStore, ConflictError, deleteLeave, deleteMeeting, deleteTask, openFolder, readLeaves, readMeetings, readProjects, readTasks, saveLeave, saveMeeting, saveProject, saveTask, folderStore, SessionExpiredError, withTimeout } from './storage.ts'
+import { memoryFolder, type Tree } from './demo.ts'
+
+const dirHandle = (root: Tree) => folderStore(memoryFolder(root))
 
 const json = (v: unknown) => JSON.stringify(v)
 const projectsOf = (root: Tree) => root.get('projekty') as Tree
@@ -347,4 +349,86 @@ test('storage: Slow but healthy folder', async () => {
   const later = <T>(v: T, ms: number) => new Promise<T>((r) => setTimeout(() => r(v), ms))
   assert.equal(await withTimeout(later('dane', 5), 200), 'dane')
   await assert.rejects(withTimeout(Promise.reject(new Error('brak zgody')), 200), { message: 'brak zgody' })
+})
+
+/** A fake `fetch` that records each request and answers with `answer(url, init)`; `api/me` answers itself. */
+function fakeFetch(answer: (url: string, init: RequestInit) => Response | Promise<Response>) {
+  const calls: { url: string; init: RequestInit }[] = []
+  const fetcher = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    return url === 'api/me' ? Response.json({ email: 'anna@example.com', env: 'acc' }) : answer(url, init)
+  }) as typeof fetch
+  return { calls, fetcher }
+}
+
+test('storage: API save sends the expected updatedAt', async () => {
+  const { calls, fetcher } = fakeFetch(() => new Response(null, { status: 204 }))
+  const store = await apiStore(fetcher)
+  assert.equal(store.name, 'anna@example.com')
+  assert.equal(store.env, 'acc')
+  const saved = await saveTask(store, { ...emptyTask('a'), id: 't1', title: 'Rysunki', updatedAt: 'u1' }, 't1.json', 'u1')
+  const put = calls.at(-1)!
+  assert.equal(put.url, 'api/files/zadania/t1.json')
+  assert.equal(put.init.method, 'PUT')
+  assert.equal(put.init.redirect, 'manual')
+  assert.deepEqual(put.init.headers, { 'X-Requested-With': 'XMLHttpRequest', 'x-kalka-expected': 'u1' })
+  assert.equal(JSON.parse(put.init.body as string).updatedAt, saved.updatedAt)
+  await deleteTask(store, 't1.json', 'u2')
+  assert.equal(calls.at(-1)!.init.method, 'DELETE')
+  assert.equal((calls.at(-1)!.init.headers as Record<string, string>)['x-kalka-expected'], 'u2')
+})
+
+test('storage: API conflict', async () => {
+  const store = await apiStore(fakeFetch(() => new Response(null, { status: 409 })).fetcher)
+  await assert.rejects(saveProject(store, emptyProject(), 'a.json', ''), ConflictError)
+  await assert.rejects(deleteLeave(store, 'l1.json', 'u1'), ConflictError)
+})
+
+test('storage: Session ended during work', async () => {
+  const answers: (() => Response)[] = [
+    () => new Response(null, { status: 401 }),
+    () => new Response(null, { status: 403 }),
+    () => Object.defineProperty(new Response(null), 'type', { value: 'opaqueredirect' }),
+    () => {
+      throw new TypeError('Failed to fetch')
+    },
+  ]
+  for (const answer of answers) {
+    const store = await apiStore(fakeFetch(answer).fetcher)
+    await assert.rejects(saveTask(store, emptyTask('a'), 't1.json', ''), SessionExpiredError)
+  }
+  await assert.rejects(apiStore(async () => new Response(null, { status: 401 })), SessionExpiredError)
+})
+
+test('storage: API errors and missing records', async () => {
+  const store = await apiStore(fakeFetch((url) => (url.endsWith('/') ? Response.json([{ file: 't1.json', text: json({ id: 't1', title: 'Rysunki' }) }, { file: 't2.json', text: '{' }]) : new Response('', { status: url.includes('zadania') ? 500 : 404 }))).fetcher)
+  assert.equal(await store.read('projekty/a.json'), null)
+  const { tasks, broken } = await readTasks(store)
+  assert.deepEqual(tasks.map((l) => l.task.title), ['Rysunki'])
+  assert.deepEqual(broken.map((b) => b.file), ['zadania/t2.json'])
+  await assert.rejects(saveTask(store, emptyTask('a'), 't1.json', ''), /500/)
+})
+
+test('storage: Missing kalka.json on the server', async () => {
+  const { calls, fetcher } = fakeFetch(() => new Response('', { status: 404 }))
+  const settings = await openFolder(await apiStore(fetcher))
+  assert.deepEqual(settings, { schema: 1, architects: [], badges: {} })
+  assert.deepEqual(calls.map((c) => c.init.method), ['GET', 'GET'])
+})
+
+test('storage: Unreadable file in the folder', async () => {
+  const root: Tree = new Map([['projekty', new Map([['a.json', json({ id: 'a', title: 'Dom Lipowa' })], ['b.json', '{}']])]])
+  const dir = memoryFolder(root)
+  // b.json can't be read at all (e.g. cloud-only while offline)
+  const projekty = await dir.getDirectoryHandle('projekty')
+  const entries = projekty.entries.bind(projekty)
+  projekty.entries = async function* () {
+    for await (const [name, h] of entries()) {
+      yield [name, name === 'b.json' ? { ...h, kind: 'file', getFile: () => Promise.reject(new Error('offline')) } : h]
+    }
+  } as typeof projekty.entries
+  const store = folderStore({ ...dir, getDirectoryHandle: async (n: string) => (n === 'projekty' ? projekty : dir.getDirectoryHandle(n, { create: true })) } as FileSystemDirectoryHandle)
+  const read = await readProjects(store)
+  assert.deepEqual(read.projects.map((l) => l.project.title), ['Dom Lipowa'])
+  assert.deepEqual(read.broken, [{ file: 'b.json', reason: 'offline' }])
 })

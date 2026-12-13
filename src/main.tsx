@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { t } from './pl.ts'
 import { parseSort, sortParam, todayIso, type Filter, type Sort } from './model.ts'
 import {
+  apiStore,
+  folderStore,
   hasAccess,
   isSupported,
   LOAD_TIMEOUT_MS,
@@ -14,8 +16,10 @@ import {
   readTasks,
   rememberedFolder,
   reopenFolder,
+  SessionExpiredError,
   type ReadResult,
   type Settings,
+  type Store,
   withTimeout,
 } from './storage.ts'
 import { ProjectList } from './list.tsx'
@@ -27,7 +31,7 @@ import { MeetingsView } from './meetings-view.tsx'
 import { TasksView } from './tasks-view.tsx'
 import './style.css'
 
-export type Data = { dir: FileSystemDirectoryHandle; settings: Settings } & ReadResult
+export type Data = { store: Store; settings: Settings } & ReadResult
 
 // Routes live in the hash: #/kalendarz?a=&s=&p=&k=&m= (the start view), #/projekty?a=&s=&q=&y=&o=, #/terminy?a=&s=&p=,
 // #/zadania?a=&s=&n=, #/spotkania?a=&j=, #/urlopy?a=, #/nowy and #/projekt/<file>. The query holds the filters; z= on a form link
@@ -71,6 +75,9 @@ const VIEWS = ['kalendarz', 'projekty', 'terminy', 'zadania', 'spotkania', 'urlo
 
 // ?demo (before the hash, so routes keep it) opens made-up data in memory instead of the folder
 const demo = new URLSearchParams(location.search).has('demo')
+// the server version (vite build --mode api): data from the API behind the sign-in, no folder
+const api = import.meta.env.MODE === 'api'
+const serverError = (e: unknown) => (e instanceof SessionExpiredError ? t.sessionExpired : `${t.serverFailed} (${(e as Error).message})`)
 const demoLink = <a class="demo-link" href="?demo">{t.demoLink}</a>
 
 function App() {
@@ -79,8 +86,10 @@ function App() {
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  // true until we know whether the remembered folder opens without a click, or the demo is loaded
-  const [checking, setChecking] = useState(() => demo || isSupported())
+  // the server's environment (`acc` shows a banner); '' in the folder version and the demo
+  const [env, setEnv] = useState('')
+  // true until we know whether the remembered folder opens without a click, or the demo or the server data is loaded
+  const [checking, setChecking] = useState(() => demo || api || isSupported())
   // set by "Wybierz folder Kalka": a remembered folder that answers after that is ignored
   const picked = useRef(false)
 
@@ -88,8 +97,18 @@ function App() {
     if (demo) {
       // a separate chunk, never fetched outside the demo
       import('./demo.ts')
-        .then((m) => load(m.demoFolder(todayIso())))
+        .then((m) => load(folderStore(m.demoFolder(todayIso()))))
         .catch((e) => setError(`${t.loadFailed} (${(e as Error).message})`))
+        .finally(() => setChecking(false))
+      return
+    }
+    if (api) {
+      apiStore()
+        .then((store) => {
+          setEnv(store.env)
+          return load(store)
+        })
+        .catch((e) => setError(serverError(e)))
         .finally(() => setChecking(false))
       return
     }
@@ -104,21 +123,21 @@ function App() {
       .finally(() => setChecking(false))
   }, [])
 
-  if (!isSupported() && !demo) return <Screen><p>{t.unsupported}</p>{demoLink}</Screen>
+  if (!isSupported() && !demo && !api) return <Screen><p>{t.unsupported}</p>{demoLink}</Screen>
 
-  async function read(dir: FileSystemDirectoryHandle): Promise<Data> {
-    const settings = await openFolder(dir)
-    return { dir, settings, ...(await readProjects(dir)) }
+  async function read(store: Store): Promise<Data> {
+    const settings = await openFolder(store)
+    return { store, settings, ...(await readProjects(store)) }
   }
 
-  async function load(dir: FileSystemDirectoryHandle) {
-    setData(await read(dir))
+  async function load(store: Store) {
+    setData(await read(store))
   }
 
   // a stuck sync client never answers: after the limit offer picking the folder again,
   // but still open with the data if the read finishes before the user clicks
   async function loadRemembered(dir: FileSystemDirectoryHandle) {
-    const reading = read(dir)
+    const reading = read(folderStore(dir))
     try {
       setData(await withTimeout(reading, LOAD_TIMEOUT_MS))
     } catch (e) {
@@ -149,7 +168,7 @@ function App() {
     try {
       if (how === 'pick') {
         picked.current = true
-        await load(await pickFolder())
+        await load(folderStore(await pickFolder()))
       } else {
         await reopenFolder(remembered!)
         await loadRemembered(remembered!)
@@ -167,7 +186,9 @@ function App() {
         {error && <p class="error">{error}</p>}
         {checking ? (
           <p class="muted">{t.loading}</p>
-        ) : demo ? null : remembered ? (
+        ) : demo ? null : api ? (
+          <button class="primary" onClick={() => location.reload()}>{t.reload}</button>
+        ) : remembered ? (
           <button class="primary" disabled={busy} onClick={() => open('reopen')}>{t.openFolder}</button>
         ) : (
           <>
@@ -189,24 +210,24 @@ function App() {
     route.go('/' + (VIEWS.includes(z) ? z : 'kalendarz') + qs(p))
   }
   const saved = async () => {
-    await load(data.dir)
+    await load(data.store)
     back()
   }
   // after a milestone change: everything is read again without leaving the form, whose draft lives in its own state
-  const reloadProjects = () => load(data.dir)
+  const reloadProjects = () => load(data.store)
   // after a task change: only zadania/ is read again, so an open project draft is kept
   const reloadTasks = async () => {
-    const { tasks, broken } = await readTasks(data.dir)
+    const { tasks, broken } = await readTasks(data.store)
     setData((d) => d && { ...d, tasks, broken: [...d.broken.filter((b) => !b.file.startsWith('zadania/')), ...broken] })
   }
   // after a meeting change: only spotkania/ is read again, so an open project draft is kept
   const reloadMeetings = async () => {
-    const { meetings, broken } = await readMeetings(data.dir)
+    const { meetings, broken } = await readMeetings(data.store)
     setData((d) => d && { ...d, meetings, broken: [...d.broken.filter((b) => !b.file.startsWith('spotkania/')), ...broken] })
   }
   // after a leave change: only urlopy/ is read again
   const reloadLeaves = async () => {
-    const { leaves, broken } = await readLeaves(data.dir)
+    const { leaves, broken } = await readLeaves(data.store)
     setData((d) => d && { ...d, leaves, broken: [...d.broken.filter((b) => !b.file.startsWith('urlopy/')), ...broken] })
   }
   // the form keeps the tab of the view it was opened from
@@ -252,10 +273,10 @@ function App() {
         onFilter={(f) => show(f, sort)}
         onSort={(s) => show(route.filter, s)}
         onRefresh={() =>
-          load(data.dir).catch((e) => {
+          load(data.store).catch((e) => {
             setData(null)
             setRemembered(null)
-            setError(`${t.folderUnavailable} (${(e as Error).message})`)
+            setError(api ? serverError(e) : `${t.folderUnavailable} (${(e as Error).message})`)
           })
         }
       />
@@ -275,13 +296,19 @@ function App() {
             </a>
           ))}
         </nav>
-        <span class="folder" title={t.folder}>{data.dir.name}</span>
+        <span class="folder" title={api && !demo ? t.signedIn : t.folder}>{data.store.name}</span>
+        {api && !demo && <a class="logout" href="/cdn-cgi/access/logout">{t.logout}</a>}
       </header>
       {demo && (
         <div class="notice">
           <p class="demo">
-            {t.demoBanner} {!isSupported() && t.demoBrowser} <a href={location.pathname}>{t.demoExit}</a>
+            {t.demoBanner} {!isSupported() && !api && t.demoBrowser} <a href={location.pathname}>{t.demoExit}</a>
           </p>
+        </div>
+      )}
+      {env === 'acc' && (
+        <div class="notice">
+          <p class="demo">{t.accBanner}</p>
         </div>
       )}
       {data.broken.length > 0 && (

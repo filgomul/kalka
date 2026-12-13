@@ -110,6 +110,13 @@ a {
   white-space: nowrap;
 }
 
+/* "Wyloguj" next to the e-mail in the server version */
+.top .logout {
+  color: #b9b5ae;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
 .tabs {
   display: flex;
   gap: 4px;

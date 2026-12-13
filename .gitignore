@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env
 .env.*
+!.env.example
 .claude/
 
 # Project data never enters the repo (contains personal data)
@@ -11,3 +12,14 @@ kalka-data/
 
 .DS_Store
 Thumbs.db
+
+# Wrangler local state and secrets
+.wrangler/
+.dev.vars
+.dev.vars.*
+
+# Terraform local state and provider cache
+infra/**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

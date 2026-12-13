@@ -3,7 +3,7 @@ import { architectOptions, formatDate, STATUSES, todayIso } from './model.ts'
 import { byDay, byDue, byWeek, CHEER_EVERY, dayLabel, DONE_SHOWN, dropNeedsReviewer, emptyTask, CHEER_MS, doneThisWeek, filterTaskRows, loadTodoView, saveTodoView, TASK_STATUSES, taskState, weekLabel, type TaskStatus, type TodoView } from './tasks.ts'
 import { cheers, statusLabels, t, taskStatusLabels } from './pl.ts'
 import { projectHref, withParam, type ViewProps } from './calendar-view.tsx'
-import { hasPeople, People, useTaskEdit } from './board.tsx'
+import { ErrorLine, hasPeople, People, useTaskEdit } from './board.tsx'
 import { addDays, monday } from './calendar.ts'
 import type { Loaded as LoadedProject, LoadedTask } from './storage.ts'
 import type { Data } from './main.tsx'
@@ -146,7 +146,7 @@ export function TasksView({ data, params, onParams, reloadTasks }: ViewProps & {
         </button>
       </div>
 
-      {edit.error && <p class="error" role="alert">{edit.error}</p>}
+      {edit.error && <ErrorLine text={edit.error} />}
       <div class="tasks-layout">
         <div class="board tasks-tab">
           {TASK_STATUSES.map((s) => {

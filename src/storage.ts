@@ -1,4 +1,4 @@
-// The Kalka data folder, synced between the studio's PCs, opened through the File System Access API.
+// The Kalka data: the folder synced between the studio's PCs (File System Access API) or the server's API.
 // kalka.json holds settings, projekty/<id>.json one project each, zadania/<id>.json one task each,
 // urlopy/<id>.json one leave each, spotkania/<id>.json one meeting each.
 
@@ -87,17 +87,137 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
 }
 
-// Folder contents
+// Raw access, the only part that differs between the folder and the server
 
-/** Reads kalka.json, creating it, projekty/, zadania/, urlopy/ and spotkania/ when missing. */
-export async function openFolder(dir: FileSystemDirectoryHandle): Promise<Settings> {
-  for (const name of [PROJECTS, TASKS, LEAVES, MEETINGS]) await dir.getDirectoryHandle(name, { create: true })
-  let text: string
-  try {
-    text = await (await (await dir.getFileHandle(SETTINGS)).getFile()).text()
-  } catch (e) {
-    if ((e as Error).name !== 'NotFoundError') throw e
-    await write(await dir.getFileHandle(SETTINGS, { create: true }), { schema: 1, architects: [] })
+/** Where the data lives: the folder (or the demo's in-memory one) or the server's API. */
+export type Store = {
+  /** Shown in the header: folder name, "Wersja demo", or the signed-in e-mail. */
+  name: string
+  /** Creates what must exist before reading (the four folders); folder only. */
+  init?(): Promise<void>
+  /** Every `*.json` directly in `dir` (`projekty`, `zadania`, `urlopy`, `spotkania`); a file that could not be read has its error as `text`. */
+  list(dir: string): Promise<{ file: string; text: string | Error }[]>
+  /** Text of `path` (`kalka.json` or `<dir>/<file>`), or null when missing. */
+  read(path: string): Promise<string | null>
+  /** Writes `text`; ConflictError unless the stored `updatedAt` is `expected` ('' = missing or none). */
+  write(path: string, text: string, expected: string): Promise<void>
+  /** Removes `path`; ConflictError when its `updatedAt` is not `expected` or it is gone. */
+  remove(path: string, expected: string): Promise<void>
+}
+
+/** The sign-in ended (or the server can't be reached): sign in again, then repeat. */
+export class SessionExpiredError extends Error {}
+
+const notFound = (e: unknown) => (e as Error).name === 'NotFoundError'
+
+/** The data folder through the File System Access API; also the demo and the tests (`memoryFolder`). */
+export function folderStore(dir: FileSystemDirectoryHandle): Store {
+  // `<dir>/<file>` or `kalka.json`: the folder holding the file and the file's name
+  const split = async (path: string, create: boolean) => {
+    const [name, file] = path.includes('/') ? path.split('/') : ['', path]
+    return { folder: name ? await dir.getDirectoryHandle(name, { create }) : dir, file }
+  }
+  async function read(path: string): Promise<string | null> {
+    try {
+      const { folder, file } = await split(path, false)
+      return await (await (await folder.getFileHandle(file)).getFile()).text()
+    } catch (e) {
+      if (notFound(e)) return null
+      throw e
+    }
+  }
+  /** `updatedAt` of the file on disk: '' when it is missing (fine for a new file), 'unreadable' (a conflict) when broken. */
+  async function updatedAtOnDisk(path: string): Promise<string> {
+    try {
+      const text = await read(path)
+      return text === null ? '' : (JSON.parse(text).updatedAt ?? '')
+    } catch {
+      return 'unreadable'
+    }
+  }
+  return {
+    name: dir.name,
+    async init() {
+      for (const name of [PROJECTS, TASKS, LEAVES, MEETINGS]) await dir.getDirectoryHandle(name, { create: true })
+    },
+    async list(name) {
+      const folder = await dir.getDirectoryHandle(name, { create: true })
+      const out: { file: string; text: string | Error }[] = []
+      for await (const [file, handle] of folder.entries()) {
+        if (handle.kind !== 'file' || !file.endsWith('.json')) continue
+        // one unreadable file (e.g. cloud-only and offline) is reported as broken, not a failed load
+        const text = await (handle as FileSystemFileHandle).getFile().then((f) => f.text(), (e: Error) => e)
+        out.push({ file, text })
+      }
+      return out
+    },
+    read,
+    async write(path, text, expected) {
+      if ((await updatedAtOnDisk(path)) !== expected) throw new ConflictError(path)
+      // ponytail: check-then-write, not atomic; a save landing between the two is missed. Fine for a few users.
+      const { folder, file } = await split(path, true)
+      const w = await (await folder.getFileHandle(file, { create: true })).createWritable()
+      await w.write(text)
+      await w.close()
+    },
+    async remove(path, expected) {
+      if ((await updatedAtOnDisk(path)) !== expected) throw new ConflictError(path)
+      try {
+        const { folder, file } = await split(path, false)
+        await folder.removeEntry(file)
+      } catch (e) {
+        throw notFound(e) ? new ConflictError(path) : e
+      }
+    },
+  }
+}
+
+/**
+ * The server's API at relative `api/...` URLs; `name` is the signed-in e-mail, `env` the environment (`acc`, `prod`, `local`).
+ * Access answers an expired session with 401 (thanks to `X-Requested-With`) or a redirect; both are `SessionExpiredError`.
+ */
+export async function apiStore(fetcher: typeof fetch = fetch): Promise<Store & { env: string }> {
+  async function call(path: string, { method = 'GET', body, expected, missingOk = false }: { method?: string; body?: string; expected?: string; missingOk?: boolean } = {}) {
+    const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' }
+    if (expected !== undefined) headers['x-kalka-expected'] = expected
+    let res: Response
+    try {
+      res = await fetcher('api/' + path, { method, body, headers, redirect: 'manual' })
+    } catch (e) {
+      throw e instanceof TypeError ? new SessionExpiredError(e.message) : e
+    }
+    if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) throw new SessionExpiredError(String(res.status))
+    if (res.status === 409) throw new ConflictError(path)
+    if (missingOk && res.status === 404) return null
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res
+  }
+  const me = await (await call('me'))!.json()
+  return {
+    name: me.email,
+    env: me.env,
+    list: async (dir) => (await call(`files/${dir}/`))!.json(),
+    read: async (path) => (await call(`files/${path}`, { missingOk: true }))?.text() ?? null,
+    async write(path, text, expected) {
+      await call(`files/${path}`, { method: 'PUT', body: text, expected })
+    },
+    async remove(path, expected) {
+      await call(`files/${path}`, { method: 'DELETE', expected })
+    },
+  }
+}
+
+// Data contents
+
+/**
+ * Reads kalka.json. A folder gets projekty/, zadania/, urlopy/, spotkania/ and kalka.json created when missing;
+ * on the server a missing kalka.json means no architects and nothing is written.
+ */
+export async function openFolder(store: Store): Promise<Settings> {
+  await store.init?.()
+  const text = await store.read(SETTINGS)
+  if (text === null) {
+    if (store.init) await store.write(SETTINGS, json({ schema: 1, architects: [] }), '')
     return { schema: 1, architects: [], badges: {} }
   }
   const raw = JSON.parse(text)
@@ -117,14 +237,14 @@ export async function openFolder(dir: FileSystemDirectoryHandle): Promise<Settin
   return { schema: raw.schema ?? 1, architects, badges }
 }
 
-export async function readProjects(dir: FileSystemDirectoryHandle): Promise<ReadResult> {
-  const read = await readFolder(dir, PROJECTS, (raw) => {
+export async function readProjects(store: Store): Promise<ReadResult> {
+  const read = await readFolder(store, PROJECTS, (raw) => {
     if (typeof raw?.id !== 'string' || !raw.id) throw new Error('brak id')
     return normalize(raw)
   })
-  const { tasks, broken } = await readTasks(dir)
-  const leaves = await readLeaves(dir)
-  const meetings = await readMeetings(dir)
+  const { tasks, broken } = await readTasks(store)
+  const leaves = await readLeaves(store)
+  const meetings = await readMeetings(store)
   return {
     projects: read.items.map(({ value, ...l }) => ({ project: value, ...l })),
     tasks,
@@ -135,8 +255,8 @@ export async function readProjects(dir: FileSystemDirectoryHandle): Promise<Read
 }
 
 /** Reads spotkania/ alone, to refresh the meetings after a meeting change. */
-export async function readMeetings(dir: FileSystemDirectoryHandle): Promise<Pick<ReadResult, 'meetings' | 'broken'>> {
-  const read = await readFolder(dir, MEETINGS, parseMeeting)
+export async function readMeetings(store: Store): Promise<Pick<ReadResult, 'meetings' | 'broken'>> {
+  const read = await readFolder(store, MEETINGS, parseMeeting)
   return {
     meetings: read.items.map(({ value, ...l }) => ({ meeting: value, ...l })),
     broken: read.broken.map((b) => ({ ...b, file: `${MEETINGS}/${b.file}` })),
@@ -144,8 +264,8 @@ export async function readMeetings(dir: FileSystemDirectoryHandle): Promise<Pick
 }
 
 /** Reads zadania/ alone, to refresh the boards after a task change. */
-export async function readTasks(dir: FileSystemDirectoryHandle): Promise<Pick<ReadResult, 'tasks' | 'broken'>> {
-  const read = await readFolder(dir, TASKS, (raw) => {
+export async function readTasks(store: Store): Promise<Pick<ReadResult, 'tasks' | 'broken'>> {
+  const read = await readFolder(store, TASKS, (raw) => {
     if (typeof raw?.id !== 'string' || !raw.id) throw new Error('brak id')
     return normalizeTask(raw)
   })
@@ -156,8 +276,8 @@ export async function readTasks(dir: FileSystemDirectoryHandle): Promise<Pick<Re
 }
 
 /** Reads urlopy/ alone, to refresh the leaves after a leave change. */
-export async function readLeaves(dir: FileSystemDirectoryHandle): Promise<Pick<ReadResult, 'leaves' | 'broken'>> {
-  const read = await readFolder(dir, LEAVES, parseLeave)
+export async function readLeaves(store: Store): Promise<Pick<ReadResult, 'leaves' | 'broken'>> {
+  const read = await readFolder(store, LEAVES, parseLeave)
   return {
     leaves: read.items.map(({ value, ...l }) => ({ leave: value, ...l })),
     broken: read.broken.map((b) => ({ ...b, file: `${LEAVES}/${b.file}` })),
@@ -165,14 +285,13 @@ export async function readLeaves(dir: FileSystemDirectoryHandle): Promise<Pick<R
 }
 
 /** Every `*.json` in `name`, parsed by `parse` (which throws on a bad file); ids in several files are marked. */
-async function readFolder<T extends { id: string }>(dir: FileSystemDirectoryHandle, name: string, parse: (raw: any) => T) {
-  const folder = await dir.getDirectoryHandle(name, { create: true })
+async function readFolder<T extends { id: string }>(store: Store, name: string, parse: (raw: any) => T) {
   const items: { value: T; file: string; duplicate: boolean }[] = []
   const broken: ReadResult['broken'] = []
-  for await (const [file, handle] of folder.entries()) {
-    if (handle.kind !== 'file' || !file.endsWith('.json')) continue
+  for (const { file, text } of await store.list(name)) {
     try {
-      items.push({ value: parse(JSON.parse(await (await handle.getFile()).text())), file, duplicate: false })
+      if (text instanceof Error) throw text
+      items.push({ value: parse(JSON.parse(text)), file, duplicate: false })
     } catch (e) {
       broken.push({ file, reason: (e as Error).message })
     }
@@ -187,67 +306,35 @@ async function readFolder<T extends { id: string }>(dir: FileSystemDirectoryHand
  * Writes `project` to `file` unless the file changed since it was loaded:
  * its `updatedAt` must still be `loadedAt`, and a new project (loadedAt '') must not exist yet.
  */
-export const saveProject = (dir: FileSystemDirectoryHandle, project: Project, file: string, loadedAt: string) =>
-  checkedWrite(dir, PROJECTS, project, file, loadedAt)
+export const saveProject = (store: Store, project: Project, file: string, loadedAt: string) =>
+  checkedWrite(store, PROJECTS, project, file, loadedAt)
 
 /** Same check as `saveProject`, for `zadania/<file>`. */
-export const saveTask = (dir: FileSystemDirectoryHandle, task: Task, file: string, loadedAt: string) =>
-  checkedWrite(dir, TASKS, task, file, loadedAt)
+export const saveTask = (store: Store, task: Task, file: string, loadedAt: string) =>
+  checkedWrite(store, TASKS, task, file, loadedAt)
 
 /** Same check as `saveProject`, for `urlopy/<file>`. */
-export const saveLeave = (dir: FileSystemDirectoryHandle, leave: Leave, file: string, loadedAt: string) =>
-  checkedWrite(dir, LEAVES, leave, file, loadedAt)
+export const saveLeave = (store: Store, leave: Leave, file: string, loadedAt: string) =>
+  checkedWrite(store, LEAVES, leave, file, loadedAt)
 
 /** Same check as `saveProject`, for `spotkania/<file>`. */
-export const saveMeeting = (dir: FileSystemDirectoryHandle, meeting: Meeting, file: string, loadedAt: string) =>
-  checkedWrite(dir, MEETINGS, meeting, file, loadedAt)
+export const saveMeeting = (store: Store, meeting: Meeting, file: string, loadedAt: string) =>
+  checkedWrite(store, MEETINGS, meeting, file, loadedAt)
 
 /** Removes `spotkania/<file>`, with the same check as `deleteTask`. */
-export const deleteMeeting = (dir: FileSystemDirectoryHandle, file: string, loadedAt: string) => checkedDelete(dir, MEETINGS, file, loadedAt)
+export const deleteMeeting = (store: Store, file: string, loadedAt: string) => store.remove(`${MEETINGS}/${file}`, loadedAt)
 
 /** Removes `zadania/<file>` unless it changed since it was loaded or is already gone. */
-export const deleteTask = (dir: FileSystemDirectoryHandle, file: string, loadedAt: string) => checkedDelete(dir, TASKS, file, loadedAt)
+export const deleteTask = (store: Store, file: string, loadedAt: string) => store.remove(`${TASKS}/${file}`, loadedAt)
 
 /** Removes `urlopy/<file>`, with the same check as `deleteTask`. */
-export const deleteLeave = (dir: FileSystemDirectoryHandle, file: string, loadedAt: string) => checkedDelete(dir, LEAVES, file, loadedAt)
+export const deleteLeave = (store: Store, file: string, loadedAt: string) => store.remove(`${LEAVES}/${file}`, loadedAt)
 
-async function checkedDelete(dir: FileSystemDirectoryHandle, name: string, file: string, loadedAt: string): Promise<void> {
-  const folder = await dir.getDirectoryHandle(name, { create: true })
-  if ((await updatedAtOnDisk(folder, file)) !== loadedAt) throw new ConflictError(file)
-  try {
-    await folder.removeEntry(file)
-  } catch (e) {
-    throw (e as Error).name === 'NotFoundError' ? new ConflictError(file) : e
-  }
-}
-
-async function checkedWrite<T extends { updatedAt: string }>(
-  dir: FileSystemDirectoryHandle,
-  name: string,
-  value: T,
-  file: string,
-  loadedAt: string,
-): Promise<T> {
-  const folder = await dir.getDirectoryHandle(name, { create: true })
-  if ((await updatedAtOnDisk(folder, file)) !== loadedAt) throw new ConflictError(file)
-  // ponytail: check-then-write, not atomic; a save landing between the two is missed. Fine for a few users.
+/** Writes `value` with a new `updatedAt`; the store refuses it unless the stored one is still `loadedAt`. */
+async function checkedWrite<T extends { updatedAt: string }>(store: Store, name: string, value: T, file: string, loadedAt: string): Promise<T> {
   const saved = { ...value, updatedAt: new Date().toISOString() }
-  await write(await folder.getFileHandle(file, { create: true }), saved)
+  await store.write(`${name}/${file}`, json(saved), loadedAt)
   return saved
 }
 
-/** `updatedAt` of the file on disk: '' when it is missing (fine for a new file), 'unreadable' (a conflict) when broken. */
-async function updatedAtOnDisk(folder: FileSystemDirectoryHandle, file: string): Promise<string> {
-  try {
-    const text = await (await (await folder.getFileHandle(file)).getFile()).text()
-    return JSON.parse(text).updatedAt ?? ''
-  } catch (e) {
-    return (e as Error).name === 'NotFoundError' ? '' : 'unreadable'
-  }
-}
-
-async function write(handle: FileSystemFileHandle, data: unknown) {
-  const w = await handle.createWritable()
-  await w.write(JSON.stringify(data, null, 2) + '\n')
-  await w.close()
-}
+const json = (data: unknown) => JSON.stringify(data, null, 2) + '\n'

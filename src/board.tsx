@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { formatDate, parseDate, todayIso } from './model.ts'
 import { projectIdChoices } from './calendar.ts'
 import { t, taskStatusLabels } from './pl.ts'
-import { ConflictError, deleteTask, saveTask, type LoadedTask } from './storage.ts'
+import { ConflictError, deleteTask, saveTask, SessionExpiredError, type LoadedTask } from './storage.ts'
 import { badgeFor, dropNeedsReviewer, emptyTask, needsReviewer, placeAt, prepareTaskForSave, sortTasks, stampDone, doneAtOn, doneDay, TASK_STATUSES, taskState, textOn, type Badge, type Task, type TaskStatus } from './tasks.ts'
 import type { Data } from './main.tsx'
 
@@ -52,11 +52,11 @@ export function useTaskEdit(
       const now = new Date().toISOString()
       for (const l of list) {
         const before = data.tasks.find((r) => r.file === l.file)?.task
-        await saveTask(data.dir, prepareTaskForSave(stampDone(before, l.task, now)), l.file, l.task.updatedAt)
+        await saveTask(data.store, prepareTaskForSave(stampDone(before, l.task, now)), l.file, l.task.updatedAt)
       }
     })
 
-  const failed = (e: unknown) => setError(`${t.saveFailed} ${(e as Error).message}`)
+  const failed = (e: unknown) => setError(failMessage(e))
 
   /** Puts a task at the bottom of `status` on its project's board; nothing when it is already there. */
   function moveTo(l: LoadedTask, status: TaskStatus) {
@@ -91,7 +91,7 @@ export function useTaskEdit(
           link={linkTo?.(open.loaded) ?? null}
           projects={pickProject ? projectIdChoices(data.projects) : null}
           onSave={(task) => saveDialog(open.loaded, task)}
-          onRemove={() => run(() => deleteTask(data.dir, open.loaded.file, open.loaded.task.updatedAt))}
+          onRemove={() => run(() => deleteTask(data.store, open.loaded.file, open.loaded.task.updatedAt))}
           // the close event comes a moment later; it must not close a dialog opened since
           onClose={() => setOpen((o) => (o === open ? null : o))}
         />
@@ -145,7 +145,7 @@ export function TaskBoard({ data, projectId, reloadTasks }: Props) {
         <span class="muted">{t.tasksHint}</span>
         <button type="button" onClick={() => edit.edit({ task: emptyTask(projectId), file: '', duplicate: false })}>+ {t.addTask}</button>
       </div>
-      {edit.error && <p class="error" role="alert">{edit.error}</p>}
+      {edit.error && <ErrorLine text={edit.error} />}
       <div class="board">
         {TASK_STATUSES.map((status) => {
           const cards = column(status)
@@ -305,7 +305,7 @@ function TaskDialog({ loaded, status, architects, link, projects, onSave, onRemo
       await action()
       ref.current?.close()
     } catch (err) {
-      setError(`${t.saveFailed} ${(err as Error).message}`)
+      setError(failMessage(err))
       setBusy(false)
     }
   }
@@ -417,13 +417,26 @@ function TaskDialog({ loaded, status, architects, link, projects, onSave, onRemo
         )}
         {architects.length === 0 && <small class="hint">{t.noArchitects}</small>}
         <div class="dialog-actions">
-          {error && <p class="error" role="alert">{error}</p>}
+          {error && <ErrorLine text={error} />}
           {!isNew && <button type="button" class="danger" disabled={busy} onClick={remove}>{t.remove}</button>}
           <button type="button" onClick={() => ref.current?.close()}>{t.cancel}</button>
           <button class="primary" type="submit" disabled={busy}>{busy ? t.saving : t.save}</button>
         </div>
       </form>
     </dialog>
+  )
+}
+
+/** Why a write failed: the session message when the sign-in ended, otherwise `t.saveFailed` and the reason. */
+export const failMessage = (e: unknown) => (e instanceof SessionExpiredError ? t.sessionExpired : `${t.saveFailed} ${(e as Error).message}`)
+
+/** An error line; the session message links to the app in a new tab, to sign in there and save again here. */
+export function ErrorLine({ text }: { text: string }) {
+  return (
+    <p class="error" role="alert">
+      {text}
+      {text === t.sessionExpired && <> <a href={location.href.split('#')[0]} target="_blank">{t.loginNewTab}</a></>}
+    </p>
   )
 }
 

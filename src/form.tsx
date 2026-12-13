@@ -4,7 +4,7 @@ import { templateOf, TEMPLATES } from './model.ts'
 import { branchLabels, statusLabels, t } from './pl.ts'
 import { ConflictError, readProjects, saveProject, type Loaded } from './storage.ts'
 import type { Data } from './main.tsx'
-import { Portal, TaskBoard } from './board.tsx'
+import { ErrorLine, failMessage, Portal, TaskBoard } from './board.tsx'
 import { colorOf } from './calendar-view.tsx'
 import { MeetingsSection } from './meetings-view.tsx'
 
@@ -78,15 +78,15 @@ export function ProjectForm({ data, loaded, template, onSaved, onCancel, reloadP
   async function writeTimeline(list: Milestone[]) {
     const from = base.current!
     try {
-      const saved = await saveProject(data.dir, withTimeline(from, list), loaded!.file, from.updatedAt)
+      const saved = await saveProject(data.store, withTimeline(from, list), loaded!.file, from.updatedAt)
       if (saveAt.current === from.updatedAt) saveAt.current = saved.updatedAt
       base.current = saved
       setTimelineError('')
       await reloadProjects()
     } catch (err) {
-      if (!(err instanceof ConflictError)) return setTimelineError(`${t.saveFailed} ${(err as Error).message}`)
+      if (!(err instanceof ConflictError)) return setTimelineError(failMessage(err))
       // someone else saved first: show the milestones as the file holds them, keep the other fields
-      const fresh = (await readProjects(data.dir)).projects.find((l) => l.file === loaded!.file)?.project
+      const fresh = (await readProjects(data.store)).projects.find((l) => l.file === loaded!.file)?.project
       if (fresh) {
         base.current = fresh
         setDraft((d) => ({ ...d, timeline: fresh.timeline }))
@@ -122,10 +122,10 @@ export function ProjectForm({ data, loaded, template, onSaved, onCancel, reloadP
     try {
       await flush()
       const file = loaded?.file ?? `${draft.id}.json`
-      await saveProject(data.dir, prepareForSave(latest.current), file, saveAt.current)
+      await saveProject(data.store, prepareForSave(latest.current), file, saveAt.current)
       await onSaved()
     } catch (err) {
-      setError(err instanceof ConflictError ? t.conflict : `${t.saveFailed} ${(err as Error).message}`)
+      setError(err instanceof ConflictError ? t.conflict : failMessage(err))
       setSaving(false)
     }
   }
@@ -255,7 +255,7 @@ export function ProjectForm({ data, loaded, template, onSaved, onCancel, reloadP
         </section>
 
         <div class="actions">
-          {error && <p class="error" role="alert">{error}</p>}
+          {error && <ErrorLine text={error} />}
           <button type="button" onClick={cancel}>{t.cancel}</button>
           <button class="primary" type="submit" disabled={saving}>{saving ? t.saving : t.save}</button>
         </div>
@@ -349,7 +349,7 @@ function Timeline({ list, precision, onChange, onMilestone, onPrecision, savesAt
         {savesAtOnce && <span class="muted">{t.milestonesHint}</span>}
         <button type="button" onClick={() => setEditing('new')}>+ {t.addMilestone}</button>
       </div>
-      {error && <p class="error" role="alert">{error}</p>}
+      {error && <ErrorLine text={error} />}
       <div ref={grid} class="fields milestones" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
         {list.map((m, i) => {
           const name = titleOf(m)
@@ -473,7 +473,7 @@ function MilestoneDialog({ milestone, onApply, onClose }: DialogProps) {
           <input aria-required="true" value={title} onInput={(e) => setTitle(e.currentTarget.value)} />
         </label>
         <div class="dialog-actions">
-          {error && <p class="error" role="alert">{error}</p>}
+          {error && <ErrorLine text={error} />}
           <button type="button" onClick={() => ref.current?.close()}>{t.cancel}</button>
           <button class="primary" type="submit">{milestone ? t.change : t.add}</button>
         </div>
