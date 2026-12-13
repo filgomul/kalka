@@ -57,20 +57,23 @@ async function readObjectText(request: Request): Promise<{ text: string; updated
 
 const b64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 const part = (s: string) => JSON.parse(new TextDecoder().decode(b64url(s)))
-let certs: { team: string; keys: (JsonWebKey & { kid?: string })[] } | undefined
+type Jwk = JsonWebKey & { kid?: string }
+let certs: { team: string; at: number; keys: Jwk[] } | undefined
+const KEYS_MAX_AGE_MS = 60 * 60 * 1000 // Access rotates keys every 6 weeks; an hour picks up a forced rotation
+const KEYS_MIN_REFETCH_MS = 60 * 1000 // an unknown kid refetches at most once a minute, so forged tokens cannot hammer it
 
-/** Access's public keys, cached per isolate; fetched again for an unknown kid (key rotation). */
-async function accessKey(team: string, kid: string) {
-  for (const fresh of [false, true]) {
-    if (fresh || certs?.team !== team) {
-      const res = await fetch(`${team}/cdn-cgi/access/certs`)
-      if (!res.ok) return undefined
-      certs = { team, keys: ((await res.json()) as { keys: (JsonWebKey & { kid?: string })[] }).keys }
-    }
-    const jwk = certs?.keys.find((k) => k.kid === kid)
-    if (jwk) return crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
+/** Access's public keys, cached per isolate; fetched again when old, or for an unknown kid (rotation). */
+async function accessKey(team: string, kid: string, now = Date.now()) {
+  const age = certs?.team === team ? now - certs.at : Infinity
+  let jwk = age < KEYS_MAX_AGE_MS ? certs?.keys.find((k) => k.kid === kid) : undefined
+  if (!jwk && age >= KEYS_MIN_REFETCH_MS) {
+    // stamped before fetching, so a failing certs endpoint is throttled too; keys kept until replaced
+    certs = { team, at: now, keys: certs?.team === team ? certs.keys : [] }
+    const res = await fetch(`${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(3000) })
+    if (res.ok) certs.keys = ((await res.json()) as { keys: Jwk[] }).keys
+    jwk = certs.keys.find((k) => k.kid === kid)
   }
-  return undefined
+  return jwk && crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
 }
 
 /**
