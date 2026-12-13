@@ -75,7 +75,9 @@ data "cloudflare_workers_scripts" "all" {
 }
 
 locals {
-  worker_tag = var.protect_worker ? one([for s in data.cloudflare_workers_scripts.all[0].result : s.tag if s.id == "kalka-${var.env}"]) : null
+  # prod is plain "kalka", so its address is kalka.<subdomain>.workers.dev; same as wrangler.jsonc
+  worker     = var.env == "prod" ? "kalka" : "kalka-${var.env}"
+  worker_tag = var.protect_worker ? one([for s in data.cloudflare_workers_scripts.all[0].result : s.tag if s.id == local.worker]) : null
 }
 
 resource "cloudflare_zero_trust_access_policy" "allow" {
@@ -98,7 +100,7 @@ resource "cloudflare_zero_trust_access_application" "worker" {
   lifecycle {
     precondition {
       condition     = local.worker_tag != null
-      error_message = "Worker kalka-${var.env} not found: run wrangler deploy --env ${var.env} first, or apply with -var protect_worker=false."
+      error_message = "Worker ${local.worker} not found: run wrangler deploy --env ${var.env} first, or apply with -var protect_worker=false."
     }
   }
 }
