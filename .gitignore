@@ -3,7 +3,6 @@ dist/
 .env
 .env.*
 .claude/
-.hypa/
 
 # Project data never enters the repo (contains personal data)
 *.csv

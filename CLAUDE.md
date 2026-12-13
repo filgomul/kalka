@@ -24,7 +24,4 @@ openspec validate --all --strict
   are there too. `openspec list` and `openspec status --change <change-id>` show progress.
 - `design.md` in a change folder is optional; `/opsx:apply` runs without it.
 - Other agents: `openspec init --tools <id>` (`openspec init --help` lists the ids).
-- The `openspec-migrate` skill used to set this repo up comes from Hypa
-  (https://hypa.hypersolid.com/docs/cli), not from the OpenSpec CLI; it is only needed
-  to onboard a repo, not for daily work.
 
