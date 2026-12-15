@@ -11,14 +11,36 @@ e-mails never go in the repo.
 
 ## Variables and credentials
 
+All from environment variables, the names Terraform and its backend read themselves; locally
+they live in the repo's `.env` (gitignored, template in `.env.example`).
+
 - `CLOUDFLARE_API_TOKEN`: token for the provider. Needs D1, Workers Scripts, Access (apps,
   policies, identity providers) and R2 permissions; check the plan output if one is missing.
 - `TF_VAR_account_id`: Cloudflare account id.
-- `TF_VAR_allowed_emails`: JSON list, e.g. `["someone@example.com"]`. Explicit addresses only.
-- `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`: R2 S3 credentials for the state. Derive them
-  from the API token: key id = the token's id, secret = `sha256` of the token value
+- `TF_VAR_allowed_emails`: JSON list, e.g. `'["someone@example.com"]'` (single quotes in
+  `.env`). Explicit addresses only. Keep it equal to the GitHub secret `TF_ALLOWED_EMAILS` of
+  the env you apply: every release applies that one.
+- `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`: R2 S3 credentials for the state. Either an R2
+  API token (R2 > Manage API tokens, Object Read & Write on `kalka-tfstate`), or derived from
+  the API token: key id = the token's id, secret = `sha256` of the token value
   (`printf %s "$CLOUDFLARE_API_TOKEN" | sha256sum`).
+- `AWS_ENDPOINT_URL_S3`: `https://<account id>.eu.r2.cloudflarestorage.com`, the state
+  bucket's S3 endpoint. Keep the `.eu`: the bucket is in the EU jurisdiction, and the plain
+  endpoint answers 403.
 - `-var env=acc|prod` for `env/`.
+
+## Local runs
+
+From the repo root, in Git Bash. `init` again whenever you switch env: the state key is what
+keeps `acc` and `prod` apart. Values loaded stay in that shell; after editing `.env`, load it
+again (a key removed from `.env` stays set until the shell is closed).
+
+```bash
+set -a; . ./.env; set +a
+terraform -chdir=infra/env init -reconfigure -backend-config=bucket=kalka-tfstate -backend-config=key=prod.tfstate
+terraform -chdir=infra/env plan -var env=prod
+terraform -chdir=infra/env apply -var env=prod
+```
 
 ## Bootstrap (once per environment)
 
@@ -26,11 +48,11 @@ e-mails never go in the repo.
 # 1. State bucket (once)
 pnpm exec wrangler r2 bucket create kalka-tfstate --jurisdiction eu
 
-# 2. Init with a partial backend: bucket, key and endpoint are passed, not stored
+# 2. Init with a partial backend: bucket and key are passed, the endpoint comes from
+#    AWS_ENDPOINT_URL_S3; none of it is stored in the repo
+set -a; . ./.env; set +a
 init() { # <root> <state key>
-  terraform -chdir="$1" init -reconfigure \
-    -backend-config="bucket=kalka-tfstate" -backend-config="key=$2" \
-    -backend-config="endpoints={s3=\"https://$TF_VAR_account_id.eu.r2.cloudflarestorage.com\"}"
+  terraform -chdir="$1" init -reconfigure -backend-config="bucket=kalka-tfstate" -backend-config="key=$2"
 }
 init infra/account account.tfstate && terraform -chdir=infra/account apply
 init infra/env acc.tfstate          # prod.tfstate for prod
