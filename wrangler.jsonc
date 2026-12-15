@@ -49,13 +49,17 @@
       "name": "kalka",
       "workers_dev": true,
       "preview_urls": false,
-      "vars": { "ENV": "prod" },
+      "vars": {
+        "ENV": "prod",
+        "ACCESS_TEAM": "https://little-band-31ff.cloudflareaccess.com",
+        "ACCESS_AUD": "1a056dcf90ebf3ad3363c8a66bfe367fd3d6ab66de72c2c58b946de4c3b1fadb"
+      },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "kalka-prod",
-          // Placeholder: bootstrap fills in the id from the Terraform output.
-          "database_id": "00000000-0000-0000-0000-000000000000",
+          // From the Terraform output d1_id (infra/env, prod).
+          "database_id": "d865fa2d-dd07-4614-97b0-078c84d7bee9",
           "migrations_dir": "migrations"
         }
       ]
