@@ -58,7 +58,6 @@
         {
           "binding": "DB",
           "database_name": "kalka-prod",
-          // From the Terraform output d1_id (infra/env, prod).
           "database_id": "d865fa2d-dd07-4614-97b0-078c84d7bee9",
           "migrations_dir": "migrations"
         }
