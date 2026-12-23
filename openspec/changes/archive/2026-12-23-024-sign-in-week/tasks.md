@@ -11,4 +11,4 @@ No pure logic changes, so no new `node --test` cases.
 
 ## 2. Verify
 
-- [ ] 2.1 Verify in the running environment (`acc`, after merge): the sign-in page shows only the e-mail field; a code signs in; the new session expires 7 days later (`cf zero-trust access users <user-id>` active sessions). Then approve `prod` and check its sign-in page
+- [x] 2.1 Verify in the running environment (`acc`, after merge): the sign-in page shows only the e-mail field; a code signs in; the new session expires 7 days later (`cf zero-trust access users <user-id>` active sessions). Then approve `prod` and check its sign-in page
