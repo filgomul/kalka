@@ -125,7 +125,7 @@ Each area has a living spec in `openspec/specs/<area>/spec.md` once a change has
   `tasks/`, `meetings/`, `leaves/`, `architects/`, each with its routes, validation, table
   mapping and tests; shared `auth.ts`, `http.ts`, `record.ts`, `sqlite-d1.ts`), D1
   (`migrations/`), Access, all on free plans; `wrangler` is a dev dependency (deploy, D1, local server). Infrastructure is
-  Terraform in `infra/` (D1, Access app and policy, login method; state in an EU R2
+  Terraform in `infra/` (D1, Access app and policy, login method, Zero Trust settings; state in an EU R2
   bucket), run by CI, not an npm package; see `infra/README.md`. The allow-list e-mails and
   account ids never go in the repo.
 - Tests: `node --test` on `*.test.ts` (Node 24 runs TypeScript directly; keep to

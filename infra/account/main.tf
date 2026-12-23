@@ -1,4 +1,5 @@
-# Account-wide: the one-time PIN login method (e-mail code) used by every Access app.
+# Account-wide: the one-time PIN login method (e-mail code) used by every Access app, and the
+# Zero Trust organisation's settings.
 # State key: account.tfstate. Bucket, key and endpoint come from -backend-config at init
 # (the account id must not be in the repo); credentials from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
 
@@ -37,4 +38,22 @@ resource "cloudflare_zero_trust_access_identity_provider" "otp" {
   name       = "One-time PIN"
   type       = "onetimepin"
   config     = {}
+}
+
+# The organisation was created by hand in the dashboard (README.md), so it is imported, not made.
+import {
+  to = cloudflare_zero_trust_organization.org
+  id = var.account_id
+}
+
+# The values besides session_duration repeat what the organisation had, so nothing else changes.
+# service_token_inactivity stays out while disabled (provider issue #7526).
+resource "cloudflare_zero_trust_organization" "org" {
+  account_id  = var.account_id
+  auth_domain = "little-band-31ff.cloudflareaccess.com" # ACCESS_TEAM in wrangler.jsonc
+  name        = "kalka-team"
+  # the global session, as long as an app's (env/main.tf)
+  session_duration                            = "168h"
+  deny_unmatched_requests                     = false
+  deny_unmatched_requests_exempted_zone_names = []
 }

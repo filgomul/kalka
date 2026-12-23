@@ -4,9 +4,10 @@ No pure logic changes, so no new `node --test` cases.
 
 ## 1. Infrastructure and docs
 
-- [ ] 1.1 `infra/env/main.tf`: `session_duration = "168h"`; `allowed_idps` with the one-time PIN provider's id only, looked up by type. Verify: `terraform -chdir=infra/env validate` passes; `plan` for `acc` changes only the Access application, in place
-- [ ] 1.2 `infra/README.md`: the global session is a one-time step, set to 7 days (`cf zero-trust organization edit --session-duration 168h` or the dashboard); offboarding is removing the address from `TF_ALLOWED_EMAILS` **and** revoking the person's session. Verify: read through
-- [ ] 1.3 Set the global session to 168h. Verify: `cf zero-trust organization get` shows it and the other organisation settings are as before
+- [x] 1.1 `infra/env/main.tf`: `session_duration = "168h"`; `allowed_idps` with the one-time PIN provider's id only, looked up by type. Verify: `terraform -chdir=infra/env validate` passes; `plan` for `acc` changes only the Access application, in place
+- [x] 1.2 `infra/README.md`: the two session lengths and where they are; offboarding is removing the address from `TF_ALLOWED_EMAILS` **and** revoking the person's session. `AGENTS.md`: the organisation settings are in Terraform. Verify: read through
+- [x] 1.3 Set the global session to 168h. Verify: `cf zero-trust organization get` shows it and the other organisation settings are as before
+- [x] 1.4 `infra/account/main.tf`: import the Zero Trust organisation and manage it, `session_duration = "168h"`. Verify: `terraform -chdir=infra/account validate` passes; `plan` shows 1 to import and no change to a setting's value
 
 ## 2. Verify
 

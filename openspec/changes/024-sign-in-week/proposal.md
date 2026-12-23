@@ -28,8 +28,9 @@ None.
 
 ## Impact
 
-- Code: `infra/env/main.tf` (`session_duration`, `allowed_idps`), `infra/README.md`. No
-  app or Worker change.
-- Outside Terraform: the Zero Trust organisation's global session is set to 7 days once,
-  by hand. It is account-wide and takes effect at once, not with a release.
-- Release: `acc` on merge, `prod` after approval.
+- Code: `infra/env/main.tf` (`session_duration`, `allowed_idps`), `infra/account/main.tf`
+  (the Zero Trust organisation, imported, for its global session), `infra/README.md`,
+  `AGENTS.md`. No app or Worker change.
+- The global session is account-wide: it was set to 7 days by hand when this change was
+  approved, so it is already in effect, and Terraform keeps it from the next release.
+- Release: `acc` on merge (with the account-wide part), `prod` after approval.
