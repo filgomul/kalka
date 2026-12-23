@@ -88,19 +88,33 @@ resource "cloudflare_zero_trust_access_policy" "allow" {
   include    = [for e in var.allowed_emails : { email = { email = e } }]
 }
 
+# The login methods of the account (infra/account manages the one-time PIN).
+data "cloudflare_zero_trust_access_identity_providers" "all" {
+  count      = var.protect_worker ? 1 : 0
+  account_id = var.account_id
+}
+
 resource "cloudflare_zero_trust_access_application" "worker" {
-  count            = var.protect_worker ? 1 : 0
-  account_id       = var.account_id
-  name             = "kalka-${var.env}"
-  type             = "self_hosted"
-  session_duration = "24h"
-  destinations     = [{ type = "worker", worker_id = local.worker_tag }]
-  policies         = [{ id = cloudflare_zero_trust_access_policy.allow[0].id, precedence = 1 }]
+  count      = var.protect_worker ? 1 : 0
+  account_id = var.account_id
+  name       = "kalka-${var.env}"
+  type       = "self_hosted"
+  # a week; the global session (dashboard, see README.md) is set to the same
+  session_duration = "168h"
+  # the e-mail code only: hides "Sign in with: Cloudflare", which new accounts get by default
+  allowed_idps = [for p in data.cloudflare_zero_trust_access_identity_providers.all[0].result : p.id if p.type == "onetimepin"]
+  destinations = [{ type = "worker", worker_id = local.worker_tag }]
+  policies     = [{ id = cloudflare_zero_trust_access_policy.allow[0].id, precedence = 1 }]
 
   lifecycle {
     precondition {
       condition     = local.worker_tag != null
       error_message = "Worker ${local.worker} not found: run wrangler deploy --env ${var.env} first, or apply with -var protect_worker=false."
+    }
+    # an empty list would mean every login method
+    precondition {
+      condition     = anytrue([for p in data.cloudflare_zero_trust_access_identity_providers.all[0].result : p.type == "onetimepin"])
+      error_message = "No one-time PIN login method: apply infra/account first."
     }
   }
 }

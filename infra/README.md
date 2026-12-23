@@ -1,9 +1,10 @@
 # Infrastructure
 
 Terraform for the server version (change 022). Managed here: the one-time PIN login method
-(`account/`), and per environment (`env/`, `acc` and `prod`) the D1 database and the Access
-app with its Allow policy. Not managed: the Worker (wrangler deploys it), the Zero Trust
-organisation and the `workers.dev` subdomain (one-time dashboard steps), the state bucket.
+and the Zero Trust organisation's settings (`account/`), and per environment (`env/`, `acc`
+and `prod`) the D1 database and the Access app with its Allow policy. Not managed: the Worker
+(wrangler deploys it), creating the Zero Trust organisation and the `workers.dev` subdomain
+(one-time dashboard steps, before the first apply), the state bucket.
 
 State lives in a private R2 bucket (`kalka-tfstate`, EU), one key per root: `account.tfstate`,
 `acc.tfstate`, `prod.tfstate`. The state holds the allow-list e-mails. The account id and the
@@ -15,7 +16,8 @@ All from environment variables, the names Terraform and its backend read themsel
 they live in the repo's `.env` (gitignored, template in `.env.example`).
 
 - `CLOUDFLARE_API_TOKEN`: token for the provider. Needs D1, Workers Scripts, Access (apps,
-  policies, identity providers) and R2 permissions; check the plan output if one is missing.
+  policies, organisation, identity providers) and R2 permissions; check the plan output if one
+  is missing.
 - `TF_VAR_account_id`: Cloudflare account id.
 - `TF_VAR_allowed_emails`: JSON list, e.g. `'["someone@example.com"]'` (single quotes in
   `.env`). Explicit addresses only. Keep it equal to the GitHub secret `TF_ALLOWED_EMAILS` of
@@ -86,6 +88,20 @@ GitHub environment `acc` and `prod`, each with:
   `R2_SECRET_ACCESS_KEY`, `TF_ALLOWED_EMAILS` (JSON list);
 - secret `APP_URL`: the Worker's address, no trailing path. A secret, not a variable, so the
   public Actions logs mask it.
+
+## Sign-in length
+
+A sign-in lasts 7 days. `session_duration` is set twice, keep both the same: per app in
+`env/main.tf`, and the organisation's global session in `account/main.tf`.
+
+## Removing someone
+
+1. Take the address out of `TF_ALLOWED_EMAILS` (both GitHub environments) and release.
+2. Revoke the person's session, which may otherwise last up to 7 more days: in the
+   dashboard (Zero Trust > Users > select > Revoke), or
+   `cf zero-trust access users revoke --email <address>`.
+
+A lost or stolen computer needs step 2 only.
 
 ## Notes
 
